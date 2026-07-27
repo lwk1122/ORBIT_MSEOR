@@ -1,0 +1,5 @@
+baseline,challenger,workflow_state,case_count,baseline_correct,challenger_correct,both_correct,both_wrong,baseline_only_correct,challenger_only_correct,net_challenger_gain,baseline_accuracy,challenger_accuracy
+direct_minimax_recorded,orbit_full_direct_fallback,solver_backed_artifact_state,909,689,854,684,50,5,170,165,0.757975797579758,0.9394939493949395
+direct_minimax_recorded,orbit_full_direct_fallback,unresolved_primary_state,16,4,0,0,12,4,0,-4,0.25,0.0
+direct_minimax_recorded,orbit_full_direct_fallback,diagnostic_completion_state,283,171,171,171,112,0,0,0,0.6042402826855123,0.6042402826855123
+direct_minimax_recorded,orbit_full_direct_fallback,all,1208,864,1025,855,174,9,170,161,0.7152317880794702,0.8485099337748344

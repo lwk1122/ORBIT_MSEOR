@@ -1,0 +1,584 @@
+{
+  "comparisons": [
+    {
+      "baseline": "direct_minimax_recorded",
+      "baseline_accuracy": {
+        "ci_high": 0.7408940397350994,
+        "ci_low": 0.6895695364238411,
+        "mean": 0.7152317880794702
+      },
+      "baseline_only": 320,
+      "both_correct": 544,
+      "both_wrong": 174,
+      "challenger": "orbit_modeling_fast_current",
+      "challenger_accuracy": {
+        "ci_high": 0.6183774834437086,
+        "ci_low": 0.5645695364238411,
+        "mean": 0.5910596026490066
+      },
+      "challenger_only": 170,
+      "dataset": "<all>",
+      "mcnemar_exact_p": 1.1719211725970487e-11,
+      "metric": "pass@1",
+      "paired_case_count": 1208,
+      "paired_delta": {
+        "ci_high": -0.08774834437086093,
+        "ci_low": -0.1597682119205298,
+        "mean": -0.12417218543046357
+      },
+      "skipped_case_count": 0,
+      "split": "<all>"
+    },
+    {
+      "baseline": "direct_minimax_recorded",
+      "baseline_accuracy": {
+        "ci_high": 0.67,
+        "ci_low": 0.47,
+        "mean": 0.57
+      },
+      "baseline_only": 0,
+      "both_correct": 57,
+      "both_wrong": 2,
+      "challenger": "orbit_modeling_fast_current",
+      "challenger_accuracy": {
+        "ci_high": 1.0,
+        "ci_low": 0.95,
+        "mean": 0.98
+      },
+      "challenger_only": 41,
+      "dataset": "IndustryOR",
+      "mcnemar_exact_p": 9.094947017729282e-13,
+      "metric": "pass@1",
+      "paired_case_count": 100,
+      "paired_delta": {
+        "ci_high": 0.51,
+        "ci_low": 0.31,
+        "mean": 0.41
+      },
+      "skipped_case_count": 0,
+      "split": "<all>"
+    },
+    {
+      "baseline": "direct_minimax_recorded",
+      "baseline_accuracy": {
+        "ci_high": 0.712630359212051,
+        "ci_low": 0.6523754345307068,
+        "mean": 0.6825028968713789
+      },
+      "baseline_only": 315,
+      "both_correct": 274,
+      "both_wrong": 156,
+      "challenger": "orbit_modeling_fast_current",
+      "challenger_accuracy": {
+        "ci_high": 0.48667439165701043,
+        "ci_low": 0.4206257242178447,
+        "mean": 0.4542294322132097
+      },
+      "challenger_only": 118,
+      "dataset": "MAMO",
+      "mcnemar_exact_p": 8.697594142986371e-22,
+      "metric": "pass@1",
+      "paired_case_count": 863,
+      "paired_delta": {
+        "ci_high": -0.18308227114716108,
+        "ci_low": -0.2711761297798378,
+        "mean": -0.22827346465816917
+      },
+      "skipped_case_count": 0,
+      "split": "<all>"
+    },
+    {
+      "baseline": "direct_minimax_recorded",
+      "baseline_accuracy": {
+        "ci_high": 0.926530612244898,
+        "ci_low": 0.8489795918367347,
+        "mean": 0.889795918367347
+      },
+      "baseline_only": 5,
+      "both_correct": 213,
+      "both_wrong": 16,
+      "challenger": "orbit_modeling_fast_current",
+      "challenger_accuracy": {
+        "ci_high": 0.9469387755102041,
+        "ci_low": 0.8775510204081632,
+        "mean": 0.9142857142857143
+      },
+      "challenger_only": 11,
+      "dataset": "NL4OPT",
+      "mcnemar_exact_p": 0.210113525390625,
+      "metric": "pass@1",
+      "paired_case_count": 245,
+      "paired_delta": {
+        "ci_high": 0.05714285714285714,
+        "ci_low": -0.004081632653061225,
+        "mean": 0.024489795918367346
+      },
+      "skipped_case_count": 0,
+      "split": "<all>"
+    },
+    {
+      "baseline": "direct_minimax_recorded",
+      "baseline_accuracy": {
+        "ci_high": 0.7408940397350994,
+        "ci_low": 0.6895695364238411,
+        "mean": 0.7152317880794702
+      },
+      "baseline_only": 180,
+      "both_correct": 684,
+      "both_wrong": 174,
+      "challenger": "orbit_full_current_archived",
+      "challenger_accuracy": {
+        "ci_high": 0.7317880794701986,
+        "ci_low": 0.6821192052980133,
+        "mean": 0.706953642384106
+      },
+      "challenger_only": 170,
+      "dataset": "<all>",
+      "mcnemar_exact_p": 0.6305294869488747,
+      "metric": "pass@1",
+      "paired_case_count": 1208,
+      "paired_delta": {
+        "ci_high": 0.022350993377483443,
+        "ci_low": -0.0380794701986755,
+        "mean": -0.008278145695364239
+      },
+      "skipped_case_count": 0,
+      "split": "<all>"
+    },
+    {
+      "baseline": "direct_minimax_recorded",
+      "baseline_accuracy": {
+        "ci_high": 0.67,
+        "ci_low": 0.47,
+        "mean": 0.57
+      },
+      "baseline_only": 0,
+      "both_correct": 57,
+      "both_wrong": 2,
+      "challenger": "orbit_full_current_archived",
+      "challenger_accuracy": {
+        "ci_high": 1.0,
+        "ci_low": 0.95,
+        "mean": 0.98
+      },
+      "challenger_only": 41,
+      "dataset": "IndustryOR",
+      "mcnemar_exact_p": 9.094947017729282e-13,
+      "metric": "pass@1",
+      "paired_case_count": 100,
+      "paired_delta": {
+        "ci_high": 0.51,
+        "ci_low": 0.31,
+        "mean": 0.41
+      },
+      "skipped_case_count": 0,
+      "split": "<all>"
+    },
+    {
+      "baseline": "direct_minimax_recorded",
+      "baseline_accuracy": {
+        "ci_high": 0.712630359212051,
+        "ci_low": 0.6523754345307068,
+        "mean": 0.6825028968713789
+      },
+      "baseline_only": 175,
+      "both_correct": 414,
+      "both_wrong": 156,
+      "challenger": "orbit_full_current_archived",
+      "challenger_accuracy": {
+        "ci_high": 0.6477404403244496,
+        "ci_low": 0.5840092699884125,
+        "mean": 0.6164542294322132
+      },
+      "challenger_only": 118,
+      "dataset": "MAMO",
+      "mcnemar_exact_p": 0.0010354853667476863,
+      "metric": "pass@1",
+      "paired_case_count": 863,
+      "paired_delta": {
+        "ci_high": -0.02549246813441483,
+        "ci_low": -0.10428736964078796,
+        "mean": -0.0660486674391657
+      },
+      "skipped_case_count": 0,
+      "split": "<all>"
+    },
+    {
+      "baseline": "direct_minimax_recorded",
+      "baseline_accuracy": {
+        "ci_high": 0.926530612244898,
+        "ci_low": 0.8489795918367347,
+        "mean": 0.889795918367347
+      },
+      "baseline_only": 5,
+      "both_correct": 213,
+      "both_wrong": 16,
+      "challenger": "orbit_full_current_archived",
+      "challenger_accuracy": {
+        "ci_high": 0.9469387755102041,
+        "ci_low": 0.8775510204081632,
+        "mean": 0.9142857142857143
+      },
+      "challenger_only": 11,
+      "dataset": "NL4OPT",
+      "mcnemar_exact_p": 0.210113525390625,
+      "metric": "pass@1",
+      "paired_case_count": 245,
+      "paired_delta": {
+        "ci_high": 0.05714285714285714,
+        "ci_low": -0.004081632653061225,
+        "mean": 0.024489795918367346
+      },
+      "skipped_case_count": 0,
+      "split": "<all>"
+    },
+    {
+      "baseline": "direct_minimax_recorded",
+      "baseline_accuracy": {
+        "ci_high": 0.7408940397350994,
+        "ci_low": 0.6895695364238411,
+        "mean": 0.7152317880794702
+      },
+      "baseline_only": 9,
+      "both_correct": 855,
+      "both_wrong": 174,
+      "challenger": "orbit_full_direct_fallback",
+      "challenger_accuracy": {
+        "ci_high": 0.8683774834437086,
+        "ci_low": 0.8294495033112583,
+        "mean": 0.8485099337748344
+      },
+      "challenger_only": 170,
+      "dataset": "<all>",
+      "mcnemar_exact_p": 1.1671914290394907e-39,
+      "metric": "pass@1",
+      "paired_case_count": 1208,
+      "paired_delta": {
+        "ci_high": 0.1548013245033113,
+        "ci_low": 0.11341059602649006,
+        "mean": 0.13327814569536423
+      },
+      "skipped_case_count": 0,
+      "split": "<all>"
+    },
+    {
+      "baseline": "direct_minimax_recorded",
+      "baseline_accuracy": {
+        "ci_high": 0.67,
+        "ci_low": 0.47,
+        "mean": 0.57
+      },
+      "baseline_only": 0,
+      "both_correct": 57,
+      "both_wrong": 2,
+      "challenger": "orbit_full_direct_fallback",
+      "challenger_accuracy": {
+        "ci_high": 1.0,
+        "ci_low": 0.95,
+        "mean": 0.98
+      },
+      "challenger_only": 41,
+      "dataset": "IndustryOR",
+      "mcnemar_exact_p": 9.094947017729282e-13,
+      "metric": "pass@1",
+      "paired_case_count": 100,
+      "paired_delta": {
+        "ci_high": 0.51,
+        "ci_low": 0.31,
+        "mean": 0.41
+      },
+      "skipped_case_count": 0,
+      "split": "<all>"
+    },
+    {
+      "baseline": "direct_minimax_recorded",
+      "baseline_accuracy": {
+        "ci_high": 0.712630359212051,
+        "ci_low": 0.6523754345307068,
+        "mean": 0.6825028968713789
+      },
+      "baseline_only": 4,
+      "both_correct": 585,
+      "both_wrong": 156,
+      "challenger": "orbit_full_direct_fallback",
+      "challenger_accuracy": {
+        "ci_high": 0.8389339513325609,
+        "ci_low": 0.7902375434530707,
+        "mean": 0.8146002317497103
+      },
+      "challenger_only": 118,
+      "dataset": "MAMO",
+      "mcnemar_exact_p": 3.4178237401005806e-30,
+      "metric": "pass@1",
+      "paired_case_count": 863,
+      "paired_delta": {
+        "ci_high": 0.15530127462340657,
+        "ci_low": 0.10892236384704519,
+        "mean": 0.1320973348783314
+      },
+      "skipped_case_count": 0,
+      "split": "<all>"
+    },
+    {
+      "baseline": "direct_minimax_recorded",
+      "baseline_accuracy": {
+        "ci_high": 0.926530612244898,
+        "ci_low": 0.8489795918367347,
+        "mean": 0.889795918367347
+      },
+      "baseline_only": 5,
+      "both_correct": 213,
+      "both_wrong": 16,
+      "challenger": "orbit_full_direct_fallback",
+      "challenger_accuracy": {
+        "ci_high": 0.9469387755102041,
+        "ci_low": 0.8775510204081632,
+        "mean": 0.9142857142857143
+      },
+      "challenger_only": 11,
+      "dataset": "NL4OPT",
+      "mcnemar_exact_p": 0.210113525390625,
+      "metric": "pass@1",
+      "paired_case_count": 245,
+      "paired_delta": {
+        "ci_high": 0.05714285714285714,
+        "ci_low": -0.004081632653061225,
+        "mean": 0.024489795918367346
+      },
+      "skipped_case_count": 0,
+      "split": "<all>"
+    },
+    {
+      "baseline": "direct_minimax_recorded",
+      "baseline_accuracy": {
+        "ci_high": 0.7408940397350994,
+        "ci_low": 0.6895695364238411,
+        "mean": 0.7152317880794702
+      },
+      "baseline_only": 320,
+      "both_correct": 544,
+      "both_wrong": 174,
+      "challenger": "orbit_no_review_current",
+      "challenger_accuracy": {
+        "ci_high": 0.6183774834437086,
+        "ci_low": 0.5645695364238411,
+        "mean": 0.5910596026490066
+      },
+      "challenger_only": 170,
+      "dataset": "<all>",
+      "mcnemar_exact_p": 1.1719211725970487e-11,
+      "metric": "pass@1",
+      "paired_case_count": 1208,
+      "paired_delta": {
+        "ci_high": -0.08774834437086093,
+        "ci_low": -0.1597682119205298,
+        "mean": -0.12417218543046357
+      },
+      "skipped_case_count": 0,
+      "split": "<all>"
+    },
+    {
+      "baseline": "direct_minimax_recorded",
+      "baseline_accuracy": {
+        "ci_high": 0.67,
+        "ci_low": 0.47,
+        "mean": 0.57
+      },
+      "baseline_only": 0,
+      "both_correct": 57,
+      "both_wrong": 2,
+      "challenger": "orbit_no_review_current",
+      "challenger_accuracy": {
+        "ci_high": 1.0,
+        "ci_low": 0.95,
+        "mean": 0.98
+      },
+      "challenger_only": 41,
+      "dataset": "IndustryOR",
+      "mcnemar_exact_p": 9.094947017729282e-13,
+      "metric": "pass@1",
+      "paired_case_count": 100,
+      "paired_delta": {
+        "ci_high": 0.51,
+        "ci_low": 0.31,
+        "mean": 0.41
+      },
+      "skipped_case_count": 0,
+      "split": "<all>"
+    },
+    {
+      "baseline": "direct_minimax_recorded",
+      "baseline_accuracy": {
+        "ci_high": 0.712630359212051,
+        "ci_low": 0.6523754345307068,
+        "mean": 0.6825028968713789
+      },
+      "baseline_only": 315,
+      "both_correct": 274,
+      "both_wrong": 156,
+      "challenger": "orbit_no_review_current",
+      "challenger_accuracy": {
+        "ci_high": 0.48667439165701043,
+        "ci_low": 0.4206257242178447,
+        "mean": 0.4542294322132097
+      },
+      "challenger_only": 118,
+      "dataset": "MAMO",
+      "mcnemar_exact_p": 8.697594142986371e-22,
+      "metric": "pass@1",
+      "paired_case_count": 863,
+      "paired_delta": {
+        "ci_high": -0.18308227114716108,
+        "ci_low": -0.2711761297798378,
+        "mean": -0.22827346465816917
+      },
+      "skipped_case_count": 0,
+      "split": "<all>"
+    },
+    {
+      "baseline": "direct_minimax_recorded",
+      "baseline_accuracy": {
+        "ci_high": 0.926530612244898,
+        "ci_low": 0.8489795918367347,
+        "mean": 0.889795918367347
+      },
+      "baseline_only": 5,
+      "both_correct": 213,
+      "both_wrong": 16,
+      "challenger": "orbit_no_review_current",
+      "challenger_accuracy": {
+        "ci_high": 0.9469387755102041,
+        "ci_low": 0.8775510204081632,
+        "mean": 0.9142857142857143
+      },
+      "challenger_only": 11,
+      "dataset": "NL4OPT",
+      "mcnemar_exact_p": 0.210113525390625,
+      "metric": "pass@1",
+      "paired_case_count": 245,
+      "paired_delta": {
+        "ci_high": 0.05714285714285714,
+        "ci_low": -0.004081632653061225,
+        "mean": 0.024489795918367346
+      },
+      "skipped_case_count": 0,
+      "split": "<all>"
+    },
+    {
+      "baseline": "direct_minimax_recorded",
+      "baseline_accuracy": {
+        "ci_high": 0.7408940397350994,
+        "ci_low": 0.6895695364238411,
+        "mean": 0.7152317880794702
+      },
+      "baseline_only": 807,
+      "both_correct": 57,
+      "both_wrong": 303,
+      "challenger": "orbit_no_solver_validation_proxy",
+      "challenger_accuracy": {
+        "ci_high": 0.09602649006622517,
+        "ci_low": 0.06705298013245033,
+        "mean": 0.08112582781456953
+      },
+      "challenger_only": 41,
+      "dataset": "<all>",
+      "mcnemar_exact_p": 1.4560440106148079e-185,
+      "metric": "pass@1",
+      "paired_case_count": 1208,
+      "paired_delta": {
+        "ci_high": -0.6026283112582782,
+        "ci_low": -0.6655629139072847,
+        "mean": -0.6341059602649006
+      },
+      "skipped_case_count": 0,
+      "split": "<all>"
+    },
+    {
+      "baseline": "direct_minimax_recorded",
+      "baseline_accuracy": {
+        "ci_high": 0.67,
+        "ci_low": 0.47,
+        "mean": 0.57
+      },
+      "baseline_only": 0,
+      "both_correct": 57,
+      "both_wrong": 2,
+      "challenger": "orbit_no_solver_validation_proxy",
+      "challenger_accuracy": {
+        "ci_high": 1.0,
+        "ci_low": 0.95,
+        "mean": 0.98
+      },
+      "challenger_only": 41,
+      "dataset": "IndustryOR",
+      "mcnemar_exact_p": 9.094947017729282e-13,
+      "metric": "pass@1",
+      "paired_case_count": 100,
+      "paired_delta": {
+        "ci_high": 0.51,
+        "ci_low": 0.31,
+        "mean": 0.41
+      },
+      "skipped_case_count": 0,
+      "split": "<all>"
+    },
+    {
+      "baseline": "direct_minimax_recorded",
+      "baseline_accuracy": {
+        "ci_high": 0.712630359212051,
+        "ci_low": 0.6523754345307068,
+        "mean": 0.6825028968713789
+      },
+      "baseline_only": 589,
+      "both_correct": 0,
+      "both_wrong": 274,
+      "challenger": "orbit_no_solver_validation_proxy",
+      "challenger_accuracy": {
+        "ci_high": 0.0,
+        "ci_low": 0.0,
+        "mean": 0.0
+      },
+      "challenger_only": 0,
+      "dataset": "MAMO",
+      "mcnemar_exact_p": 9.871031767461413e-178,
+      "metric": "pass@1",
+      "paired_case_count": 863,
+      "paired_delta": {
+        "ci_high": -0.6511877172653535,
+        "ci_low": -0.7137891077636153,
+        "mean": -0.6825028968713789
+      },
+      "skipped_case_count": 0,
+      "split": "<all>"
+    },
+    {
+      "baseline": "direct_minimax_recorded",
+      "baseline_accuracy": {
+        "ci_high": 0.926530612244898,
+        "ci_low": 0.8489795918367347,
+        "mean": 0.889795918367347
+      },
+      "baseline_only": 218,
+      "both_correct": 0,
+      "both_wrong": 27,
+      "challenger": "orbit_no_solver_validation_proxy",
+      "challenger_accuracy": {
+        "ci_high": 0.0,
+        "ci_low": 0.0,
+        "mean": 0.0
+      },
+      "challenger_only": 0,
+      "dataset": "NL4OPT",
+      "mcnemar_exact_p": 4.7477838728798994e-66,
+      "metric": "pass@1",
+      "paired_case_count": 245,
+      "paired_delta": {
+        "ci_high": -0.8489795918367347,
+        "ci_low": -0.926530612244898,
+        "mean": -0.889795918367347
+      },
+      "skipped_case_count": 0,
+      "split": "<all>"
+    }
+  ]
+}

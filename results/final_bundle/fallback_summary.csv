@@ -1,0 +1,5 @@
+method,case_count,correct_count,adjusted_correct_count,unknown_count,timeout_count,runtime_count,avg_runtime_s,p50_runtime_s,p95_runtime_s,max_runtime_s,dataset,split,primary_status,primary_reason,fallback_method
+orbit_full_direct_fallback,283,171,171,7,0,283,38.63816254416961,23.3,117.28999999999995,550.1,,,,,
+orbit_full_direct_fallback,283,171,171,7,0,283,38.63816254416961,23.3,117.28999999999995,550.1,MAMO,,,,
+orbit_full_direct_fallback,283,171,171,7,0,283,38.63816254416961,23.3,117.28999999999995,550.1,MAMO,easy_lp,,,
+orbit_full_direct_fallback,283,171,171,7,0,283,38.63816254416961,23.3,117.28999999999995,550.1,,,unknown,deterministic_uncovered,direct_minimax_recorded

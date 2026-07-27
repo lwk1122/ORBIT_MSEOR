@@ -1,0 +1,25 @@
+field,method_count,record_count,non_null_count,methods,description
+adjudicated_correct,5,290,290,"orbit_full_current_archived, orbit_full_direct_fallback, orbit_modeling_fast_current, orbit_no_review_current, orbit_no_solver_validation_proxy",Appendix-only adjusted audit flag; excluded from raw Pass@1.
+adjudication,5,50,50,"orbit_full_current_archived, orbit_full_direct_fallback, orbit_modeling_fast_current, orbit_no_review_current, orbit_no_solver_validation_proxy",Structured adjusted-audit payload when a benchmark gold label is flagged.
+archive_path,5,5757,5757,"orbit_full_current_archived, orbit_full_direct_fallback, orbit_modeling_fast_current, orbit_no_review_current, orbit_no_solver_validation_proxy",Path to the archived case-level execution record.
+correct,5,5757,3524,"orbit_full_current_archived, orbit_full_direct_fallback, orbit_modeling_fast_current, orbit_no_review_current, orbit_no_solver_validation_proxy",Method-side correctness flag recorded by the run archive when available.
+fallback_method,1,283,283,orbit_full_direct_fallback,Bounded diagnostic-completion source recorded for unresolved artifact states.
+fallback_used,1,283,283,orbit_full_direct_fallback,Flag indicating that the case entered the diagnostic-completion state.
+gold_adjudication_reason,5,240,240,"orbit_full_current_archived, orbit_full_direct_fallback, orbit_modeling_fast_current, orbit_no_review_current, orbit_no_solver_validation_proxy",Human-readable reason for appendix-only gold comparability audit.
+gold_adjudication_status,5,240,240,"orbit_full_current_archived, orbit_full_direct_fallback, orbit_modeling_fast_current, orbit_no_review_current, orbit_no_solver_validation_proxy",Normalized appendix-only gold comparability audit category.
+has_code,2,1491,1491,"direct_minimax_recorded, orbit_full_direct_fallback",Whether the completion source produced executable code in the recorded baseline run.
+objective_value,6,7248,4631,"direct_minimax_recorded, orbit_full_current_archived, orbit_full_direct_fallback, orbit_modeling_fast_current, orbit_no_review_current, orbit_no_solver_validation_proxy","Final predicted objective value, when finite."
+primary_method,1,283,283,orbit_full_direct_fallback,Artifact-state method that produced the unresolved diagnostic state.
+primary_reason,1,283,283,orbit_full_direct_fallback,Pre-scoring diagnostic reason for unresolved artifact state.
+primary_status,1,283,283,orbit_full_direct_fallback,Pre-scoring status before diagnostic completion.
+raw_correct,6,1541,1541,"direct_minimax_recorded, orbit_full_current_archived, orbit_full_direct_fallback, orbit_modeling_fast_current, orbit_no_review_current, orbit_no_solver_validation_proxy",Raw correctness of the source prediction before appendix-only adjustment.
+raw_objective_value,2,1491,1234,"direct_minimax_recorded, orbit_full_direct_fallback",Objective value recorded by the source prediction before adjustment.
+raw_status,2,1491,1491,"direct_minimax_recorded, orbit_full_direct_fallback",Status recorded by the source prediction before adjustment.
+reason,4,1412,1412,"orbit_full_current_archived, orbit_modeling_fast_current, orbit_no_review_current, orbit_no_solver_validation_proxy",Auxiliary prediction-record field.
+runtime_s,2,1491,1491,"direct_minimax_recorded, orbit_full_direct_fallback",Recorded wall-clock runtime in seconds when available.
+solver_backend,5,3775,3775,"orbit_full_current_archived, orbit_full_direct_fallback, orbit_modeling_fast_current, orbit_no_review_current, orbit_no_solver_validation_proxy",Solver backend used by an accepted executable artifact.
+solver_run_id,5,3775,3775,"orbit_full_current_archived, orbit_full_direct_fallback, orbit_modeling_fast_current, orbit_no_review_current, orbit_no_solver_validation_proxy",Identifier of the solver-run evidence record.
+source,2,1491,1491,"direct_minimax_recorded, orbit_full_direct_fallback",Prediction source used in the final record.
+source_dataset,2,1491,1491,"direct_minimax_recorded, orbit_full_direct_fallback",Dataset name used by the source baseline record.
+source_index,2,1491,1491,"direct_minimax_recorded, orbit_full_direct_fallback",Source baseline index within its original dataset record.
+status,6,7248,7248,"direct_minimax_recorded, orbit_full_current_archived, orbit_full_direct_fallback, orbit_modeling_fast_current, orbit_no_review_current, orbit_no_solver_validation_proxy",Final predicted solver status.
