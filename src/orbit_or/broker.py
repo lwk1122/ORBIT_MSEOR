@@ -47,6 +47,8 @@ class BrokerRequest:
     fallback_role: str = "agent"
     recover_pseudo_tool_query: bool = False
     require_json: bool = False
+    repair_invalid_json: bool = True
+    provider_max_retries: int = 3
     search_budget: int = 2
     topic_id: int = 0
     subtopic_id: int = 0
@@ -554,6 +556,9 @@ async def _repair_required_json_response(
             return replace(response, text=normalized)
         return response
 
+    if not request.repair_invalid_json:
+        return response
+
     logger.warning(
         "[Broker] Invalid JSON response detected role=%s provider_used=%s allow_web=%s. Attempting MiniMax repair.",
         request.fallback_role,
@@ -975,6 +980,7 @@ async def _dispatch_request(request: BrokerRequest) -> BrokerResponse:
         model=request.model or MINIMAX_DEFAULT_MODEL,
         temperature=request.temperature,
         max_tokens=request.max_tokens,
+        max_retries=max(1, request.provider_max_retries),
         recover_pseudo_tool_query=request.recover_pseudo_tool_query,
     )
     broker_response = BrokerResponse(
@@ -1180,6 +1186,8 @@ async def llm_call(
     system_prompt: str = "",
     provider_profile: str = PROFILE_MINIMAX,
     require_json: bool = False,
+    repair_invalid_json: bool = True,
+    provider_max_retries: int = 3,
     role: str = "agent",
     model: str = "",
     temperature: float = 0.7,
@@ -1205,6 +1213,8 @@ async def llm_call(
             max_tokens=max_tokens,
             fallback_role=role,
             require_json=require_json,
+            repair_invalid_json=repair_invalid_json,
+            provider_max_retries=max(1, provider_max_retries),
             recover_pseudo_tool_query=recover_pseudo_tool_query,
             topic_id=topic_id,
             subtopic_id=subtopic_id,

@@ -5093,6 +5093,17 @@ def _persist_mse_artifact_update(state: ChatState, result: dict, msg_id: int) ->
 
     lp_artifact = update.get("lp_artifact") or update.get("artifact_content")
     if isinstance(lp_artifact, str) and lp_artifact.strip():
+        if _mse_workflow_mode(int(state["topic_id"])) == MSE_FAST_WORKFLOW:
+            for component in api.get_optimization_components(int(problem["id"])):
+                if component.get("review_status") == "candidate":
+                    api.update_optimization_component_review(
+                        int(component["id"]),
+                        review_status="reviewed",
+                        validation_notes=(
+                            "Auto-reviewed by modeling_fast before persisting "
+                            f"LP artifact from message M{msg_id}."
+                        ),
+                    )
         persist_lp_artifact(
             topic_id=int(state["topic_id"]),
             problem_id=int(problem["id"]),

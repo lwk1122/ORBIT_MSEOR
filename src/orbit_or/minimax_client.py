@@ -3,10 +3,16 @@ import httpx
 import logging
 import re
 import contextvars
+from contextlib import contextmanager
 from typing import Optional, List, Dict, Any, Tuple
 from dotenv import load_dotenv
 import asyncio
 from .api_throttle import wait_after_minimax_response, wait_for_minimax_slot
+from .minimax_transport import (
+    MiniMaxGenerationResult,
+    generate_minimax,
+    minimax_api_host,
+)
 
 load_dotenv()
 
@@ -23,6 +29,12 @@ _daemon_semaphore: Optional[asyncio.Semaphore] = None
 is_daemon_channel: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "minimax_daemon_channel", default=False
 )
+last_generation_metadata: contextvars.ContextVar[dict[str, Any]] = (
+    contextvars.ContextVar("minimax_last_generation_metadata", default={})
+)
+generation_policy: contextvars.ContextVar[dict[str, Any]] = contextvars.ContextVar(
+    "minimax_generation_policy", default={}
+)
 MINIMAX_TOOL_BLOCK_RE = re.compile(
     r"<minimax:tool_call>(.*?)</minimax:tool_call>", re.DOTALL
 )
@@ -31,24 +43,22 @@ MINIMAX_PARAM_RE = re.compile(r'<parameter name="([^"]+)">(.*?)</parameter>', re
 ENGLISH_ONLY_INSTRUCTION = "Respond in English only."
 
 
+@contextmanager
+def bind_minimax_generation_policy(**overrides: Any):
+    """Apply bounded generation settings to calls in the current async task."""
+    token = generation_policy.set({**generation_policy.get(), **overrides})
+    try:
+        yield
+    finally:
+        generation_policy.reset(token)
+
+
 def _get_minimax_api_key() -> Optional[str]:
     return os.getenv("MINIMAX_API_KEY")
 
 
-def _use_international_minimax() -> bool:
-    return os.getenv("MINIMAX_EN", "0") == "1"
-
-
 def _get_minimax_api_host() -> str:
-    return (
-        "https://api.minimax.io"
-        if _use_international_minimax()
-        else "https://api.minimaxi.com"
-    )
-
-
-def _get_minimax_message_url() -> str:
-    return f"{_get_minimax_api_host()}/anthropic/v1/messages"
+    return minimax_api_host()
 
 
 def _get_minimax_coding_plan_base() -> str:
@@ -171,12 +181,16 @@ async def query_minimax(
     tools: Optional[List[Dict[str, Any]]] = None,
     max_retries: int = 3,
     recover_pseudo_tool_query: bool = False,
+    request_timeout_s: float | None = None,
+    continuation: bool = True,
+    continuation_max_tokens: int | None = None,
 ) -> Tuple[str, List[Dict[str, Any]]]:
     """
-    Query MiniMax API and return a tuple of (raw_text, tool_calls).
-    Filters out the thinking blocks automatically. Includes throttling.
-    The Anthropic-compatible MiniMax endpoint is used as text generation only;
-    the separate Coding Plan APIs handle search/VLM capabilities.
+    Query MiniMax through the canonical OpenAI-compatible streaming transport.
+
+    The tuple return shape remains compatible with existing broker call sites.
+    Transport metadata is available through ``last_generation_metadata`` and
+    through the per-task event sink in ``orbit_or.minimax_transport``.
     """
     api_key = _get_minimax_api_key()
     if not api_key:
@@ -193,99 +207,72 @@ async def query_minimax(
         recover_pseudo_tool_query,
     )
 
-    headers = {
-        "Content-Type": "application/json",
-        "x-api-key": api_key,
-        "anthropic-version": "2023-06-01",
-    }
-
-    payload = {
-        "model": model,
-        "max_tokens": max_tokens,
-        "temperature": temperature,
-        "system": system_prompt,
-        "messages": [{"role": "user", "content": question}],
-    }
-
+    policy = generation_policy.get()
+    timeout_s = request_timeout_s or float(
+        policy.get("request_timeout_s")
+        or os.getenv("MINIMAX_REQUEST_TIMEOUT_S", "900")
+    )
+    final_budget = continuation_max_tokens or int(
+        policy.get("continuation_max_tokens")
+        or os.getenv("MINIMAX_FINAL_MAX_TOKENS", "8192")
+    )
+    continuation = bool(policy.get("continuation", continuation))
     async with _get_request_semaphore():
-        for attempt in range(max_retries):
-            await wait_for_minimax_slot()
-            try:
-                client = _get_http_client()
-                resp = await client.post(
-                    _get_minimax_message_url(), headers=headers, json=payload
-                )
+        await wait_for_minimax_slot()
+        try:
+            result: MiniMaxGenerationResult = await generate_minimax(
+                system_prompt,
+                question,
+                model=model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                request_timeout_s=timeout_s,
+                max_retries=max(1, max_retries),
+                continuation=continuation,
+                continuation_max_tokens=final_budget,
+                expected_endpoint=policy.get("expected_endpoint"),
+            )
+        except Exception as exc:
+            logger.error("[MiniMax] Request error: %s: %s", type(exc).__name__, exc)
+            metadata = {
+                "error_type": "provider_error",
+                "error_message": f"{type(exc).__name__}: {exc}",
+            }
+            last_generation_metadata.set(metadata)
+            return "Error: provider_error", []
 
-                if resp.status_code == 429:
-                    logger.warning(
-                        "[MiniMax] Rate limited (429). Retrying %s/%s...",
-                        attempt + 1,
-                        max_retries,
-                    )
-                    await asyncio.sleep(2**attempt)
-                    continue
+        last_generation_metadata.set(result.metadata)
+        if not result.content:
+            error_type = result.error_type or "empty_final"
+            logger.warning(
+                "[MiniMax] Request produced no final content model=%s error_type=%s",
+                model,
+                error_type,
+            )
+            return f"Error: {error_type}", []
 
-                resp.raise_for_status()
-                data = resp.json()
-
-                text, tool_calls = _extract_text_and_tools(data)
-                if not text and tool_calls and recover_pseudo_tool_query:
-                    recovered_query = _recover_queries_from_tools(tool_calls)
-                    if recovered_query:
-                        await wait_after_minimax_response()
-                        logger.info(
-                            "[MiniMax] Request success via pseudo-tool recovery model=%s recovered_query_chars=%s tool_calls=%s",
-                            model,
-                            len(recovered_query),
-                            len(tool_calls),
-                        )
-                        return recovered_query, tool_calls
-                if not text and tool_calls:
-                    return (
-                        "Error: MiniMax emitted pseudo-tool markup in text-only mode",
-                        tool_calls,
-                    )
-                if not text and not tool_calls:
-                    logger.warning(
-                        "[MiniMax] Empty response. Retrying %s/%s...",
-                        attempt + 1,
-                        max_retries,
-                    )
-                    if attempt == max_retries - 1:
-                        return "Error: Empty response", []
-                    await asyncio.sleep(2**attempt)
-                    continue
+        text, tool_calls = _extract_pseudo_tool_markup(result.content)
+        if not text and tool_calls and recover_pseudo_tool_query:
+            recovered_query = _recover_queries_from_tools(tool_calls)
+            if recovered_query:
                 await wait_after_minimax_response()
-                logger.info(
-                    "[MiniMax] Request success model=%s text_chars=%s tool_calls=%s",
-                    model,
-                    len(text or ""),
-                    len(tool_calls),
-                )
-                return text, tool_calls
-
-            except httpx.HTTPStatusError as e:
-                if e.response.status_code >= 500:
-                    logger.warning(
-                        "[MiniMax] Server error (%s). Retrying %s/%s...",
-                        e.response.status_code,
-                        attempt + 1,
-                        max_retries,
-                    )
-                    await asyncio.sleep(2**attempt)
-                    continue
-                logger.error(
-                    "[MiniMax] HTTP error %s (response body omitted for safety)",
-                    e.response.status_code,
-                )
-                return f"Error: HTTP {e.response.status_code}", []
-            except Exception as e:
-                logger.error("[MiniMax] Request error: %s", type(e).__name__)
-                if attempt == max_retries - 1:
-                    return f"Error: request failed after {max_retries} attempts", []
-                await asyncio.sleep(2**attempt)
-
-    return "Error: Max retries exceeded.", []
+                return recovered_query, tool_calls
+        if not text and tool_calls:
+            return (
+                "Error: MiniMax emitted pseudo-tool markup in text-only mode",
+                tool_calls,
+            )
+        if not text:
+            return "Error: empty_final", []
+        await wait_after_minimax_response()
+        logger.info(
+            "[MiniMax] Request success model=%s text_chars=%s tool_calls=%s endpoint=%s",
+            model,
+            len(text),
+            len(tool_calls),
+            result.metadata.get("endpoint"),
+        )
+        return text, tool_calls
 
 
 async def minimax_search(

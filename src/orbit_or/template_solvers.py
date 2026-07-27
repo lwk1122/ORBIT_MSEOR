@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import itertools
+import json
 import math
 import re
 from typing import Any
@@ -614,6 +615,33 @@ def _parse_numbered_network_edges(text: str) -> tuple[dict[tuple[int, int], floa
             capacities.get((origin_index, destination_index), 0.0) + capacity
         )
 
+    if re.search(
+        r"\barc\s+capacities\b|\(\s*tail\s*,\s*head\s*,\s*capacity\s*\)",
+        text,
+        flags=re.IGNORECASE,
+    ):
+        for origin, destination, value in re.findall(
+            r"\(\s*([0-9]+)\s*,\s*([0-9]+)\s*,\s*([0-9]+(?:\.\d+)?)\s*\)",
+            text,
+            flags=re.IGNORECASE,
+        ):
+            origin_index = int(origin)
+            destination_index = int(destination)
+            capacity = _number(value)
+            nodes.update((origin_index, destination_index))
+            if origin_index == destination_index or capacity <= 0:
+                continue
+            capacities[(origin_index, destination_index)] = (
+                capacities.get((origin_index, destination_index), 0.0) + capacity
+            )
+
+    source_match = re.search(r"\bsource\s+node\s+([0-9]+)", text, flags=re.IGNORECASE)
+    sink_match = re.search(r"\bsink\s+node\s+([0-9]+)", text, flags=re.IGNORECASE)
+    if source_match:
+        source_candidates.append(int(source_match.group(1)))
+    if sink_match:
+        sink_candidates.append(int(sink_match.group(1)))
+
     if not capacities or len(nodes) < 2:
         return None
     source = source_candidates[0] if source_candidates else (0 if 0 in nodes else min(nodes))
@@ -700,6 +728,7 @@ def _solve_max_flow_network(text: str) -> TemplateSolveResult:
             or "final distribution" in lowered
             or "target" in lowered
             or "terminal" in lowered
+            or "sink" in lowered
             or "end point" in lowered
         )
         and ("capacity" in lowered or "capacities" in lowered)
@@ -1345,6 +1374,7 @@ def _solve_tsp_routing(text: str) -> TemplateSolveResult:
                 or "visit each city only once" in lowered
                 or "each city exactly once" in lowered
                 or "visit each location exactly once" in lowered
+                or ("visit locations" in lowered and "exactly once" in lowered)
                 or "visit each shop only once" in lowered
                 or "each shop exactly once" in lowered
             )
@@ -1355,6 +1385,7 @@ def _solve_tsp_routing(text: str) -> TemplateSolveResult:
                 or "return to the starting point" in lowered
                 or "return to their starting point" in lowered
                 or "returning to their starting point" in lowered
+                or re.search(r"return to (?:location|city)\s+[A-Za-z0-9]+", lowered)
             )
         )
         or (
@@ -1368,6 +1399,8 @@ def _solve_tsp_routing(text: str) -> TemplateSolveResult:
         ))
         and (
             "minimum total" in lowered
+            or "minimum-distance" in lowered
+            or "minimum distance" in lowered
             or "minimize" in lowered
             or "minimizing" in lowered
             or "minimize the travel distance" in lowered
@@ -12188,6 +12221,67 @@ def _split_short_labels(value: str) -> list[str]:
     ]
 
 
+_TRANSPORT_QUANTITY_UNIT = r"(?:tons?|units?|crates?|cases?|containers?)"
+
+
+def _transport_label(prefix: str, label: str) -> str:
+    cleaned = _clean_label(label)
+    return f"{prefix.lower()}_{cleaned}".replace(" ", "_")
+
+
+def _parse_labeled_transportation_list_data(
+    text: str,
+) -> tuple[list[str], list[float], list[str], list[float], list[list[float]]] | None:
+    demand_pattern = re.compile(
+        rf"\b(bars?|stores?|customers?|destinations?)\s+([A-Za-z0-9]+)\s*:\s*"
+        rf"({_NUMBER_TOKEN})\s*{_TRANSPORT_QUANTITY_UNIT}?\b",
+        flags=re.IGNORECASE,
+    )
+    demand_rows = [
+        (_transport_label(match.group(1).rstrip("s"), match.group(2)), _number(match.group(3)))
+        for match in demand_pattern.finditer(text)
+    ]
+    if len(demand_rows) < 2:
+        return None
+    destination_labels = [label for label, _value in demand_rows]
+    demand_values = [value for _label, value in demand_rows]
+
+    cost_pattern = re.compile(
+        r"(?:^|\n)\s*(?:[-*]\s*)?From\s+"
+        r"(?:warehouse|source|plant|factory|supply\s+point)?\s*([A-Za-z0-9]+)\s+"
+        r"to\s+(?:bars?|stores?|customers?|destinations?)[^:\n]{0,80}:\s*([^\n.]+)",
+        flags=re.IGNORECASE,
+    )
+    source_labels: list[str] = []
+    matrix: list[list[float]] = []
+    for match in cost_pattern.finditer(text):
+        values = [
+            _number(value)
+            for value in re.findall(_NUMBER_TOKEN, match.group(2), flags=re.IGNORECASE)
+        ]
+        if len(values) != len(demand_values):
+            return None
+        source_labels.append(_clean_label(match.group(1)))
+        matrix.append(values)
+    if len(source_labels) < 2:
+        return None
+
+    supply_values: list[float] = []
+    for source_label in source_labels:
+        source_pattern = re.escape(source_label)
+        supply_match = re.search(
+            rf"\b(?:warehouse|source|plant|factory|supply\s+point)\s+{source_pattern}\b"
+            rf"[\s\S]{{0,120}}?({_NUMBER_TOKEN})\s*{_TRANSPORT_QUANTITY_UNIT}\b",
+            text,
+            flags=re.IGNORECASE,
+        )
+        if not supply_match:
+            return None
+        supply_values.append(_number(supply_match.group(1)))
+
+    return source_labels, supply_values, destination_labels, demand_values, matrix
+
+
 def _parse_narrative_transportation_data(
     text: str,
 ) -> tuple[list[str], list[float], list[str], list[float], list[list[float]]] | None:
@@ -12259,6 +12353,8 @@ def _solve_narrative_transportation_distribution(text: str) -> TemplateSolveResu
     ):
         return TemplateSolveResult(False)
     parsed = _parse_narrative_transportation_data(text)
+    if not parsed:
+        parsed = _parse_labeled_transportation_list_data(text)
     if not parsed:
         return TemplateSolveResult(False)
     source_labels, supply_values, destination_labels, demand_values, matrix = parsed
@@ -12591,10 +12687,10 @@ def _solve_facility_location_distribution(text: str) -> TemplateSolveResult:
     lowered = text.lower()
     if not (
         "distribution center" in lowered
-        and "retail store" in lowered
+        and "store" in lowered
         and "opening cost" in lowered
         and "transportation cost per unit" in lowered
-        and "supply capacity" in lowered
+        and ("supply capacity" in lowered or "center capacities" in lowered)
         and "demand" in lowered
     ):
         return TemplateSolveResult(False)
@@ -12624,6 +12720,62 @@ def _solve_facility_location_distribution(text: str) -> TemplateSolveResult:
     transport_costs = _parse_distribution_transport_costs(transportation_section)
     demands = _parse_store_values(demand_section)
     capacities = _parse_center_values(capacity_section)
+
+    compact_number = r"[+-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"
+    if not opening_costs:
+        opening_match = re.search(
+            r"Opening\s+costs?\s*:\s*([^\n]+)", text, flags=re.IGNORECASE
+        )
+        if opening_match:
+            opening_costs = {
+                int(center): _number(value)
+                for center, value in re.findall(
+                    rf"Center\s+([0-9]+)\s*=\s*({compact_number})",
+                    opening_match.group(1),
+                    flags=re.IGNORECASE,
+                )
+            }
+    if not transport_costs:
+        transport_costs = {}
+        for match in re.finditer(
+            r"(?:^|\n)\s*-\s*(?:From\s+)?Center\s+([0-9]+)\s*:\s*([^\n]+)",
+            transportation_section or text,
+            flags=re.IGNORECASE,
+        ):
+            values = [
+                _number(value)
+                for value in re.findall(compact_number, match.group(2))
+            ]
+            if values:
+                transport_costs[int(match.group(1))] = {
+                    index: value for index, value in enumerate(values, start=1)
+                }
+    if not demands:
+        demand_match = re.search(
+            r"Store\s+demands?\s+(?:are|:)\s*([^\n.]+)",
+            text,
+            flags=re.IGNORECASE,
+        )
+        if demand_match:
+            demands = {
+                index: _number(value)
+                for index, value in enumerate(
+                    re.findall(compact_number, demand_match.group(1)), start=1
+                )
+            }
+    if not capacities:
+        capacity_match = re.search(
+            r"Center\s+capacities\s+(?:are|:)\s*([^\n.]+)",
+            text,
+            flags=re.IGNORECASE,
+        )
+        if capacity_match:
+            capacities = {
+                index: _number(value)
+                for index, value in enumerate(
+                    re.findall(compact_number, capacity_match.group(1)), start=1
+                )
+            }
     center_ids = sorted(set(opening_costs) & set(capacities) & set(transport_costs))
     store_ids = sorted(demands)
     if not center_ids or not store_ids:
@@ -12922,6 +13074,35 @@ def _parse_period_demand_table(text: str) -> tuple[list[str], list[float]] | Non
             values = [_first_number(cell) for cell in row[1:]]
             if len(values) == len(period_labels) and all(value is not None for value in values):
                 return period_labels, [float(value) for value in values if value is not None]
+    series = re.search(
+        r"Demand(?:\s+by\s+month)?\s+(?:is|are|:)\s*([^\n.]+)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if series:
+        values = [
+            _number(value)
+            for value in re.findall(r"[0-9][0-9,]*(?:\.[0-9]+)?", series.group(1))
+        ]
+        if values:
+            months = [
+                "January",
+                "February",
+                "March",
+                "April",
+                "May",
+                "June",
+                "July",
+                "August",
+                "September",
+                "October",
+                "November",
+                "December",
+            ]
+            labels = months[: len(values)] if len(values) <= 12 else [
+                f"Period {index}" for index in range(1, len(values) + 1)
+            ]
+            return labels, values
     return None
 
 
@@ -12929,7 +13110,7 @@ def _solve_multi_period_workforce_production_plan(text: str) -> TemplateSolveRes
     lowered = text.lower()
     if not (
         "workforce" in lowered
-        and "outsourcing" in lowered
+        and "outsourc" in lowered
         and "inventory" in lowered
         and "backorder" in lowered
         and ("hire" in lowered or "hiring" in lowered)
@@ -12945,63 +13126,96 @@ def _solve_multi_period_workforce_production_plan(text: str) -> TemplateSolveRes
 
     initial_workforce = _number_after_patterns(
         text,
-        [rf"Initial\s+Workforce:\s*({_NUMBER_TOKEN})\s+employees?"],
+        [rf"Initial\s+Workforce\s*(?::|is)\s*({_NUMBER_TOKEN})(?:\s+employees?)?"],
     )
     initial_inventory = _number_after_patterns(
         text,
-        [rf"Initial\s+Inventory:\s*({_NUMBER_TOKEN})\s+units?"],
+        [rf"Initial\s+Inventory\s*(?::|is)\s*({_NUMBER_TOKEN})(?:\s+units?)?"],
     )
     sales_price = _number_after_patterns(
         text,
-        [rf"Sales\s+Price\b[^0-9A-Za-z]{{0,40}}({_NUMBER_TOKEN})\s+\w+\s+per\s+unit\s+sold"],
+        [
+            rf"Sales\s+Price\b[^0-9A-Za-z]{{0,40}}({_NUMBER_TOKEN})\s+\w+\s+per\s+unit\s+sold",
+            rf"Sales\s+revenue\s+is\s+({_NUMBER_TOKEN})\s+\w+\s+per\s+delivered\s+unit",
+        ],
     )
     raw_material_cost = _number_after_patterns(
         text,
-        [rf"Raw\s+Material\s+Cost\b[^0-9A-Za-z]{{0,40}}({_NUMBER_TOKEN})\s+\w+\s+per\s+unit"],
+        [
+            rf"Raw\s+Material\s+Cost\b[^0-9A-Za-z]{{0,40}}({_NUMBER_TOKEN})\s+\w+\s+per\s+unit",
+            rf"in-house\s+production\s+uses\s+({_NUMBER_TOKEN})\s+\w+\s+of\s+material",
+        ],
     )
     outsourcing_cost = _number_after_patterns(
         text,
-        [rf"Outsourcing\s+Cost\b[^0-9A-Za-z]{{0,40}}({_NUMBER_TOKEN})\s+\w+\s+per\s+unit"],
+        [
+            rf"Outsourcing\s+Cost\b[^0-9A-Za-z]{{0,40}}({_NUMBER_TOKEN})\s+\w+\s+per\s+unit",
+            rf"outsourced\s+for\s+({_NUMBER_TOKEN})\s+\w+\s+each",
+        ],
     )
     holding_cost = _number_after_patterns(
         text,
-        [rf"Inventory\s+Holding\s+Cost\b[^0-9A-Za-z]{{0,40}}({_NUMBER_TOKEN})\s+\w+\s+per\s+unit"],
+        [
+            rf"Inventory\s+Holding\s+Cost\b[^0-9A-Za-z]{{0,40}}({_NUMBER_TOKEN})\s+\w+\s+per\s+unit",
+            rf"Ending\s+inventory\s+costs?\s+({_NUMBER_TOKEN})\s+\w+\s+per\s+unit",
+        ],
     )
     backorder_cost = _number_after_patterns(
         text,
-        [rf"Backorder\s+Cost\b[^0-9A-Za-z]{{0,40}}({_NUMBER_TOKEN})\s+\w+\s+per\s+unit"],
+        [
+            rf"Backorder\s+Cost\b[^0-9A-Za-z]{{0,40}}({_NUMBER_TOKEN})\s+\w+\s+per\s+unit",
+            rf"backorders?\s+costs?\s+({_NUMBER_TOKEN})\s+\w+\s+per\s+unit",
+        ],
     )
     labor_hours_per_unit = _number_after_patterns(
         text,
-        [rf"Each\s+in-house\s+unit\s+requires\s+({_NUMBER_TOKEN})\s+labor\s+hours?"],
+        [
+            rf"Each\s+in-house\s+unit\s+requires\s+({_NUMBER_TOKEN})\s+labor\s+hours?",
+            rf"in-house\s+production\s+uses[^.\n]*?and\s+({_NUMBER_TOKEN})\s+labor\s+hours?\s+per\s+unit",
+        ],
     )
     regular_hours_per_worker = _number_after_patterns(
         text,
-        [rf"Each\s+worker\s+provides\s+({_NUMBER_TOKEN})\s+regular\s+working\s+hours?"],
+        [rf"Each\s+worker\s+(?:provides|supplies)\s+({_NUMBER_TOKEN})\s+regular(?:\s+working)?\s+hours?"],
     )
     regular_wage = _number_after_patterns(
         text,
-        [rf"regular\s+wage\s+of\s+({_NUMBER_TOKEN})\s+\w+\s*/?\s*hour"],
+        [
+            rf"regular\s+wage\s+of\s+({_NUMBER_TOKEN})\s+\w+\s*/?\s*hour",
+            rf"paid\s+({_NUMBER_TOKEN})\s+\w+\s+per\s+regular\s+hour",
+        ],
     )
     overtime_hours_per_worker = _number_after_patterns(
         text,
-        [rf"overtime\s+hours?[^.\n]{{0,120}}?cannot\s+exceed\s+({_NUMBER_TOKEN})\s+hours?\s+per\s+worker"],
+        [
+            rf"overtime\s+hours?[^.\n]{{0,120}}?cannot\s+exceed\s+({_NUMBER_TOKEN})\s+hours?\s+per\s+worker",
+            rf"overtime\s+is\s+limited\s+to\s+({_NUMBER_TOKEN})\s+hours?\s+per\s+worker",
+        ],
     )
     overtime_wage = _number_after_patterns(
         text,
-        [rf"overtime\s+wage\s+is\s+({_NUMBER_TOKEN})\s+\w+\s*/?\s*hour"],
+        [
+            rf"overtime\s+wage\s+is\s+({_NUMBER_TOKEN})\s+\w+\s*/?\s*hour",
+            rf"overtime[^.\n]*?costs?\s+({_NUMBER_TOKEN})\s+\w+\s+per\s+hour",
+        ],
     )
     hiring_cost = _number_after_patterns(
         text,
-        [rf"cost\s+to\s+hire\s+a\s+new\s+worker\s+is\s+({_NUMBER_TOKEN})\s+\w+"],
+        [
+            rf"cost\s+to\s+hire\s+a\s+new\s+worker\s+is\s+({_NUMBER_TOKEN})\s+\w+",
+            rf"Hiring\s+costs?\s+({_NUMBER_TOKEN})\s+\w+\s+per\s+worker",
+        ],
     )
     firing_cost = _number_after_patterns(
         text,
-        [rf"cost\s+to\s+fire\s+a\s+worker\s+is\s+({_NUMBER_TOKEN})\s+\w+"],
+        [
+            rf"cost\s+to\s+fire\s+a\s+worker\s+is\s+({_NUMBER_TOKEN})\s+\w+",
+            rf"Firing\s+costs?\s+({_NUMBER_TOKEN})\s+\w+\s+per\s+worker",
+        ],
     )
     terminal_inventory = _number_after_patterns(
         text,
-        [rf"ending\s+inventory\s+must\s+be\s+at\s+least\s+({_NUMBER_TOKEN})\s+units?"],
+        [rf"(?:ending\s+inventory|inventory)\s+must\s+be\s+at\s+least\s+({_NUMBER_TOKEN})(?:\s+units?)?"],
     )
     if not all(
         value is not None
@@ -13024,7 +13238,10 @@ def _solve_multi_period_workforce_production_plan(text: str) -> TemplateSolveRes
         )
     ):
         return TemplateSolveResult(False)
-    if not ("ending backorders" in lowered and ("zero" in lowered or "cleared" in lowered)):
+    if not (
+        ("ending backorders" in lowered or "backorders must" in lowered)
+        and ("zero" in lowered or "cleared" in lowered)
+    ):
         return TemplateSolveResult(False)
 
     try:
@@ -13846,9 +14063,13 @@ _ORDINAL_INDEX = {
 def _solve_periodic_production_inventory_lp(text: str) -> TemplateSolveResult:
     lowered = text.lower()
     if not (
-        "regular-time labor" in lowered
-        and "overtime labor" in lowered
-        and ("carrying or holding cost" in lowered or "holding cost" in lowered)
+        ("regular-time" in lowered or "regular time" in lowered)
+        and "overtime" in lowered
+        and (
+            "carrying or holding cost" in lowered
+            or "holding cost" in lowered
+            or "ending inventory cost" in lowered
+        )
         and "inventory" in lowered
         and ("minimize" in lowered or "minimal" in lowered)
     ):
@@ -13859,18 +14080,32 @@ def _solve_periodic_production_inventory_lp(text: str) -> TemplateSolveResult:
         text,
         flags=re.IGNORECASE,
     )
-    if not demand_matches:
+    if demand_matches:
+        period_demands = sorted(
+            ((_ORDINAL_INDEX[label.lower()], _number(value)) for label, value in demand_matches),
+            key=lambda item: item[0],
+        )
+        demands = [value for _index, value in period_demands]
+    else:
+        demand_series = re.search(
+            r"Demands?\s+(?:are|:)\s*([^\n.]+)", text, flags=re.IGNORECASE
+        )
+        demands = (
+            [
+                _number(value)
+                for value in re.findall(r"[0-9][0-9,]*(?:\.[0-9]+)?", demand_series.group(1))
+            ]
+            if demand_series
+            else []
+        )
+    if not demands:
         return TemplateSolveResult(False)
-    period_demands = sorted(
-        ((_ORDINAL_INDEX[label.lower()], _number(value)) for label, value in demand_matches),
-        key=lambda item: item[0],
-    )
-    demands = [value for _index, value in period_demands]
 
     initial_inventory = re.search(
         (
             rf"(?:has\s+an\s+inventory\s+of\s+({_NUMBER_TOKEN})\s+\w+)"
             rf"|(?:has\s+({_NUMBER_TOKEN})\s+\w+\s+in\s+inventory)"
+            rf"|(?:initial\s+inventory\s+is\s+({_NUMBER_TOKEN})\s+\w+)"
         ),
         text,
         flags=re.IGNORECASE,
@@ -13879,6 +14114,7 @@ def _solve_periodic_production_inventory_lp(text: str) -> TemplateSolveResult:
         (
             rf"produce\s+up\s+to\s+({_NUMBER_TOKEN})\s+\w+.*?regular-time\s+labor"
             rf".*?cost\s+of\s+\$?({_NUMBER_TOKEN})\s+per"
+            rf"|up\s+to\s+({_NUMBER_TOKEN})\s+\w+.*?regular\s+time\s+at\s+\$?({_NUMBER_TOKEN})\s+each"
         ),
         text,
         flags=re.IGNORECASE | re.DOTALL,
@@ -13892,26 +14128,38 @@ def _solve_periodic_production_inventory_lp(text: str) -> TemplateSolveResult:
         flags=re.IGNORECASE | re.DOTALL,
     )
     overtime_cost_only = re.search(
-        rf"overtime\s+labor.*?cost\s+of\s+\$?({_NUMBER_TOKEN})\s+per",
+        (
+            rf"overtime\s+labor.*?cost\s+of\s+\$?({_NUMBER_TOKEN})\s+per"
+            rf"|overtime\s+at\s+\$?({_NUMBER_TOKEN})\s+each"
+        ),
         text,
         flags=re.IGNORECASE | re.DOTALL,
     )
     holding = re.search(
-        rf"(?:carrying\s+or\s+holding\s+cost|holding\s+cost)\s+of\s+\$?({_NUMBER_TOKEN})\s+per",
+        (
+            rf"(?:carrying\s+or\s+holding\s+cost|holding\s+cost)\s+of\s+\$?({_NUMBER_TOKEN})\s+per"
+            rf"|ending\s+inventory\s+costs?\s+\$?({_NUMBER_TOKEN})\s+per"
+        ),
         text,
         flags=re.IGNORECASE,
     )
     if not (initial_inventory and regular and (overtime_with_cap or overtime_cost_only) and holding):
         return TemplateSolveResult(False)
 
-    initial = _number(initial_inventory.group(1) or initial_inventory.group(2))
-    regular_capacity = _number(regular.group(1))
-    regular_cost = _number(regular.group(2))
+    initial = _number(
+        initial_inventory.group(1)
+        or initial_inventory.group(2)
+        or initial_inventory.group(3)
+    )
+    regular_capacity = _number(regular.group(1) or regular.group(3))
+    regular_cost = _number(regular.group(2) or regular.group(4))
     overtime_capacity = _number(overtime_with_cap.group(1)) if overtime_with_cap else None
     overtime_cost = _number(
-        overtime_with_cap.group(2) if overtime_with_cap else overtime_cost_only.group(1)  # type: ignore[union-attr]
+        overtime_with_cap.group(2)
+        if overtime_with_cap
+        else (overtime_cost_only.group(1) or overtime_cost_only.group(2))  # type: ignore[union-attr]
     )
-    holding_cost = _number(holding.group(1))
+    holding_cost = _number(holding.group(1) or holding.group(2))
 
     try:
         from scipy.optimize import linprog
@@ -14779,10 +15027,10 @@ def _solve_multi_product_inventory_backlog_ilp(text: str) -> TemplateSolveResult
 def _solve_livestock_resource_mix_ilp(text: str) -> TemplateSolveResult:
     lowered = text.lower()
     if not (
-        "maximum profit" in lowered
+        ("maximum profit" in lowered or "maximize" in lowered)
         and "feed cost" in lowered
         and "manure" in lowered
-        and "total number of animals" in lowered
+        and ("total number of animals" in lowered or "total animal count" in lowered)
     ):
         return TemplateSolveResult(False)
 
@@ -14792,6 +15040,19 @@ def _solve_livestock_resource_mix_ilp(text: str) -> TemplateSolveResult:
             rf"for\s+\$?({_NUMBER_TOKEN}),\s+\$?({_NUMBER_TOKEN}),\s+"
             rf"and\s+\$?({_NUMBER_TOKEN})\s+each"
         ),
+        text,
+        flags=re.IGNORECASE,
+    )
+    sale_price_match = re.search(
+        (
+            rf"Selling\s+prices?\s+(?:are|:)\s+\$?({_NUMBER_TOKEN}),\s*"
+            rf"\$?({_NUMBER_TOKEN}),\s*(?:and\s+)?\$?({_NUMBER_TOKEN})"
+        ),
+        text,
+        flags=re.IGNORECASE,
+    )
+    animal_labels = re.search(
+        r"\b(cows?),\s+(sheep),\s+and\s+(chickens?)\b",
         text,
         flags=re.IGNORECASE,
     )
@@ -14811,23 +15072,57 @@ def _solve_livestock_resource_mix_ilp(text: str) -> TemplateSolveResult:
         text,
         flags=re.IGNORECASE,
     )
+    manure_series_match = re.search(
+        (
+            rf"(?:cow|cows?),\s*(?:sheep),\s*and\s*(?:chicken|chickens?)\s+"
+            rf"produces?\s+({_NUMBER_TOKEN}),\s*({_NUMBER_TOKEN}),\s*and\s*"
+            rf"({_NUMBER_TOKEN})\s+units?\s+of\s+manure"
+        ),
+        text,
+        flags=re.IGNORECASE,
+    )
     manure_capacity = re.search(
         rf"(?:up\s+to|not\s+exceed)\s+({_NUMBER_TOKEN})\s+units?\s+of\s+manure",
         text,
         flags=re.IGNORECASE,
     )
+    if not manure_capacity:
+        manure_capacity = re.search(
+            rf"at\s+most\s+({_NUMBER_TOKEN})\s+manure\s+units?",
+            text,
+            flags=re.IGNORECASE,
+        )
     total_capacity = re.search(
-        rf"total\s+number\s+of\s+animals\s+cannot\s+exceed\s+({_NUMBER_TOKEN})",
+        rf"total\s+(?:number\s+of\s+animals|animal\s+count)\s+cannot\s+exceed\s+({_NUMBER_TOKEN})",
         text,
         flags=re.IGNORECASE,
     )
-    if not (sale_match and feed_match and manure_match and manure_capacity and total_capacity):
+    if not (
+        (sale_match or (sale_price_match and animal_labels))
+        and feed_match
+        and (manure_match or manure_series_match)
+        and manure_capacity
+        and total_capacity
+    ):
         return TemplateSolveResult(False)
 
-    labels = [_clean_label(value).lower() for value in sale_match.groups()[:3]]
-    selling_prices = [_number(value) for value in sale_match.groups()[3:]]
+    if sale_match:
+        labels = [_clean_label(value).lower() for value in sale_match.groups()[:3]]
+        selling_prices = [_number(value) for value in sale_match.groups()[3:]]
+    else:
+        labels = [
+            _clean_label(value).lower().rstrip("s")
+            for value in animal_labels.groups()  # type: ignore[union-attr]
+        ]
+        labels[1] = "sheep"
+        selling_prices = [
+            _number(value) for value in sale_price_match.groups()  # type: ignore[union-attr]
+        ]
     feed_costs = [_number(value) for value in feed_match.groups()]
-    manure = [_number(value) for value in manure_match.groups()]
+    manure = [
+        _number(value)
+        for value in (manure_match or manure_series_match).groups()  # type: ignore[union-attr]
+    ]
     profits = [selling - feed for selling, feed in zip(selling_prices, feed_costs)]
     manure_limit = _number(manure_capacity.group(1))
     animal_limit = int(_number(total_capacity.group(1)))
@@ -14842,6 +15137,18 @@ def _solve_livestock_resource_mix_ilp(text: str) -> TemplateSolveResult:
         index = _item_index_for_label(labels, label)
         if index is not None:
             lower_bounds[index] = max(lower_bounds[index], int(_number(value)))
+    for first_value, first_label, second_value, second_label in re.findall(
+        rf"at\s+least\s+({_NUMBER_TOKEN})\s+([A-Za-z]+)\s+and\s+({_NUMBER_TOKEN})\s+([A-Za-z]+)",
+        text,
+        flags=re.IGNORECASE,
+    ):
+        for value, label in (
+            (first_value, first_label),
+            (second_value, second_label),
+        ):
+            index = _item_index_for_label(labels, label)
+            if index is not None:
+                lower_bounds[index] = max(lower_bounds[index], int(_number(value)))
     for value, label in re.findall(
         rf"at\s+most\s+({_NUMBER_TOKEN})\s+([A-Za-z]+)",
         text,
@@ -18352,6 +18659,20 @@ def _parse_weekly_consecutive_day_requirements(text: str) -> list[float] | None:
     if len(requirements) == len(_DAY_NAMES):
         return requirements
 
+    requirements = []
+    for day_name in _DAY_NAMES:
+        match = re.search(
+            rf"\b{day_name}\s*:?[ ]*({_NUMBER_TOKEN})(?:\s+employees?)?",
+            text,
+            flags=re.IGNORECASE,
+        )
+        if not match:
+            requirements = []
+            break
+        requirements.append(_number(match.group(1)))
+    if len(requirements) == len(_DAY_NAMES):
+        return requirements
+
     indexed: dict[int, float] = {}
     for day, value in re.findall(
         rf"\bd\s*([1-7])\s*=\s*({_NUMBER_TOKEN})",
@@ -18374,12 +18695,15 @@ def _solve_consecutive_day_workforce_scheduling(text: str) -> TemplateSolveResul
             or "nurses" in lowered
             or "worker" in lowered
             or "workers" in lowered
+            or "employee" in lowered
         )
         and ("consecutive days" in lowered or "days in a row" in lowered)
         and (
             "minimize the number" in normalized
             or "minimize the total number" in normalized
             or "minimal number" in normalized
+            or "number of employees is minimized" in normalized
+            or "number of employees is minimised" in normalized
         )
     ):
         return TemplateSolveResult(False)
@@ -19862,15 +20186,3167 @@ def _solve_workforce_training_delay_ilp(text: str) -> TemplateSolveResult:
     )
 
 
+def _parse_explicit_linear_expression(value: str) -> dict[str, float] | None:
+    compact = re.sub(r"\s+", "", value.replace("−", "-").replace("*", ""))
+    if not compact or not re.fullmatch(r"[A-Za-z0-9_.+\-]+", compact):
+        return None
+    terms: dict[str, float] = {}
+    position = 0
+    pattern = re.compile(r"([+-]?)([0-9]*(?:\.[0-9]+)?)([A-Za-z][A-Za-z0-9_]*)")
+    for match in pattern.finditer(compact):
+        if match.start() != position:
+            return None
+        sign = -1.0 if match.group(1) == "-" else 1.0
+        coefficient = float(match.group(2)) if match.group(2) else 1.0
+        symbol = match.group(3)
+        terms[symbol] = terms.get(symbol, 0.0) + sign * coefficient
+        position = match.end()
+    if position != len(compact) or not terms:
+        return None
+    return terms
+
+
+def _solve_explicit_diet_matrix(text: str) -> TemplateSolveResult:
+    lowered = text.lower()
+    if not (
+        "nonnegative continuous servings" in lowered
+        and "costs per serving" in lowered
+        and "nutrient rows" in lowered
+        and "minimize total cost" in lowered
+    ):
+        return TemplateSolveResult(False)
+
+    foods_match = re.search(
+        r"foods?\s*(\[[^\]]+\])", text, flags=re.IGNORECASE
+    )
+    costs_match = re.search(
+        r"costs?\s+per\s+serving\s+are\s*(\[[^\]]+\])",
+        text,
+        flags=re.IGNORECASE,
+    )
+    nutrients_match = re.search(
+        r"nutrient\s+rows?\s*(\[[^\]]+\])", text, flags=re.IGNORECASE
+    )
+    matrix_match = re.search(
+        r"form\s+this\s+matrix\s*:\s*(\[\[.*?\]\])",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    calories_match = re.search(
+        rf"calories\s+must\s+be\s+between\s+({_NUMBER_TOKEN})\s+and\s+({_NUMBER_TOKEN})",
+        text,
+        flags=re.IGNORECASE,
+    )
+    protein_match = re.search(
+        rf"protein\s+(?:must\s+be\s+)?at\s+least\s+({_NUMBER_TOKEN})",
+        text,
+        flags=re.IGNORECASE,
+    )
+    fat_match = re.search(
+        rf"fat\s+(?:must\s+be\s+)?at\s+most\s+({_NUMBER_TOKEN})",
+        text,
+        flags=re.IGNORECASE,
+    )
+    sodium_match = re.search(
+        rf"sodium\s+(?:must\s+be\s+)?at\s+most\s+({_NUMBER_TOKEN})",
+        text,
+        flags=re.IGNORECASE,
+    )
+    required = (
+        foods_match,
+        costs_match,
+        nutrients_match,
+        matrix_match,
+        calories_match,
+        protein_match,
+        fat_match,
+        sodium_match,
+    )
+    if any(match is None for match in required):
+        return TemplateSolveResult(False)
+
+    try:
+        foods = [
+            value.strip().strip("'\"")
+            for value in foods_match.group(1)[1:-1].split(",")
+        ]
+        costs = [float(value) for value in json.loads(costs_match.group(1))]
+        nutrients = [
+            value.strip().strip("'\"").lower()
+            for value in nutrients_match.group(1)[1:-1].split(",")
+        ]
+        matrix = [
+            [float(value) for value in row]
+            for row in json.loads(matrix_match.group(1))
+        ]
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return TemplateSolveResult(False)
+    if (
+        nutrients != ["calories", "protein", "fat", "sodium"]
+        or len(foods) < 2
+        or len(foods) != len(costs)
+        or len(matrix) != 4
+        or any(len(row) != len(foods) for row in matrix)
+        or any(cost < 0 for cost in costs)
+    ):
+        return TemplateSolveResult(False)
+
+    calorie_min = _number(calories_match.group(1))
+    calorie_max = _number(calories_match.group(2))
+    protein_min = _number(protein_match.group(1))
+    fat_max = _number(fat_match.group(1))
+    sodium_max = _number(sodium_match.group(1))
+    if min(calorie_min, protein_min, fat_max, sodium_max) < 0 or calorie_max < calorie_min:
+        return TemplateSolveResult(False)
+
+    try:
+        from scipy.optimize import linprog
+    except ImportError as exc:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_diet_matrix_lp",
+            status="solver_unavailable",
+            confidence=0.9,
+            notes=str(exc),
+        )
+    a_ub = [
+        [-value for value in matrix[0]],
+        list(matrix[0]),
+        [-value for value in matrix[1]],
+        list(matrix[2]),
+        list(matrix[3]),
+    ]
+    b_ub = [-calorie_min, calorie_max, -protein_min, fat_max, sodium_max]
+    food_index = {food.lower(): index for index, food in enumerate(foods)}
+    group_constraints: list[dict[str, Any]] = []
+    for group_match in re.finditer(
+        rf"combined\s+servings\s+of\s+(.+?)\s+must\s+be\s+(at\s+least|at\s+most)\s+({_NUMBER_TOKEN})",
+        text,
+        flags=re.IGNORECASE,
+    ):
+        labels = [
+            label.strip().strip("'\"")
+            for label in re.split(r"\s*(?:,|\band\b)\s*", group_match.group(1))
+            if label.strip()
+        ]
+        if not labels or any(label.lower() not in food_index for label in labels):
+            return TemplateSolveResult(False)
+        sense = "at_least" if "least" in group_match.group(2).lower() else "at_most"
+        bound = _number(group_match.group(3))
+        row = [0.0] * len(foods)
+        for label in labels:
+            row[food_index[label.lower()]] = 1.0
+        if sense == "at_least":
+            row = [-value for value in row]
+            bound = -bound
+        a_ub.append(row)
+        b_ub.append(bound)
+        group_constraints.append(
+            {
+                "foods": labels,
+                "sense": sense,
+                "bound": abs(bound),
+            }
+        )
+    if "in addition" in lowered and not group_constraints:
+        return TemplateSolveResult(False)
+    result = linprog(
+        costs,
+        A_ub=a_ub,
+        b_ub=b_ub,
+        bounds=[(0.0, None)] * len(foods),
+        method="highs",
+    )
+    if not result.success:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_diet_matrix_lp",
+            status="infeasible" if result.status == 2 else "solver_failed",
+            confidence=0.94,
+            notes=str(result.message),
+        )
+    totals = [
+        sum(matrix[row][column] * float(result.x[column]) for column in range(len(foods)))
+        for row in range(4)
+    ]
+    for group in group_constraints:
+        group["observed"] = sum(
+            float(result.x[food_index[label.lower()]]) for label in group["foods"]
+        )
+    return TemplateSolveResult(
+        matched=True,
+        template_id="explicit_diet_matrix_lp",
+        status="optimal",
+        objective_value=float(result.fun),
+        variable_values={
+            f"servings_{foods[index]}": float(value)
+            for index, value in enumerate(result.x)
+        },
+        confidence=0.98,
+        notes="Solved the explicit continuous diet matrix with SciPy HiGHS.",
+        artifact={
+            "foods": foods,
+            "costs": costs,
+            "nutrients": nutrients,
+            "nutrient_totals": dict(zip(nutrients, totals)),
+            "bounds": {
+                "calories": [calorie_min, calorie_max],
+                "protein_min": protein_min,
+                "fat_max": fat_max,
+                "sodium_max": sodium_max,
+            },
+            "group_constraints": group_constraints,
+        },
+    )
+
+
+def _solve_explicit_uncapacitated_facility_location(
+    text: str,
+) -> TemplateSolveResult:
+    lowered = text.lower()
+    if not (
+        "candidate facilities" in lowered
+        and "opening decisions" in lowered
+        and "binary" in lowered
+        and "assignment fractions" in lowered
+        and "shipping costs" in lowered
+        and "minimize opening cost plus shipping cost" in lowered
+    ):
+        return TemplateSolveResult(False)
+    opening_match = re.search(
+        r"facility\s+opening\s+costs?\s+are\s*(\[[^\]]+\])",
+        text,
+        flags=re.IGNORECASE,
+    )
+    shipping_match = re.search(
+        r"shipping\s+costs?.*?are\s*(\[\[.*?\]\])",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if not opening_match or not shipping_match:
+        return TemplateSolveResult(False)
+    try:
+        opening = [float(value) for value in json.loads(opening_match.group(1))]
+        shipping = [
+            [float(value) for value in row]
+            for row in json.loads(shipping_match.group(1))
+        ]
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return TemplateSolveResult(False)
+    facility_count = len(opening)
+    if (
+        facility_count < 1
+        or facility_count > 16
+        or not shipping
+        or any(len(row) != facility_count for row in shipping)
+        or any(value < 0 for value in opening)
+        or any(value < 0 for row in shipping for value in row)
+    ):
+        return TemplateSolveResult(False)
+
+    best_objective = math.inf
+    best_open: tuple[int, ...] = ()
+    best_assignments: tuple[int, ...] = ()
+    for mask in range(1, 1 << facility_count):
+        open_facilities = tuple(
+            facility for facility in range(facility_count) if mask & (1 << facility)
+        )
+        assignments = tuple(
+            min(open_facilities, key=lambda facility: row[facility])
+            for row in shipping
+        )
+        objective = sum(opening[facility] for facility in open_facilities) + sum(
+            shipping[customer][facility]
+            for customer, facility in enumerate(assignments)
+        )
+        if objective < best_objective - 1e-12:
+            best_objective = objective
+            best_open = open_facilities
+            best_assignments = assignments
+
+    variable_values = {
+        **{f"open_{facility}": 1.0 for facility in best_open},
+        **{
+            f"assign_customer_{customer}_facility_{facility}": 1.0
+            for customer, facility in enumerate(best_assignments)
+        },
+    }
+    return TemplateSolveResult(
+        matched=True,
+        template_id="explicit_uncapacitated_facility_location",
+        status="optimal",
+        objective_value=float(best_objective),
+        variable_values=variable_values,
+        confidence=0.98,
+        notes="Solved uncapacitated facility location by complete opening-set enumeration.",
+        artifact={
+            "opening_costs": opening,
+            "shipping_costs": shipping,
+            "open_facilities": list(best_open),
+            "assigned_facility_by_customer": list(best_assignments),
+            "enumerated_opening_sets": (1 << facility_count) - 1,
+        },
+    )
+
+
+def _solve_explicit_capacitated_plant_location(text: str) -> TemplateSolveResult:
+    lowered = text.lower()
+    if not (
+        "ships from" in lowered
+        and "plants" in lowered
+        and "warehouses" in lowered
+        and "may close plants" in lowered
+        and "plant capacities" in lowered
+        and "fixed opening costs" in lowered
+        and "transportation costs per" in lowered
+        and "capacity times its open decision" in lowered
+    ):
+        return TemplateSolveResult(False)
+    demand_match = re.search(
+        r"warehouse\s+demands[^\[]*(\[[^\]]+\])", text, flags=re.IGNORECASE
+    )
+    capacity_match = re.search(
+        r"plant\s+capacities\s+are\s*(\[[^\]]+\])", text, flags=re.IGNORECASE
+    )
+    fixed_match = re.search(
+        r"fixed\s+opening\s+costs\s+are\s*(\[[^\]]+\])",
+        text,
+        flags=re.IGNORECASE,
+    )
+    transport_match = re.search(
+        r"transportation\s+costs\s+per.*?are\s*(\[\[.*?\]\])",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if not demand_match or not capacity_match or not fixed_match or not transport_match:
+        return TemplateSolveResult(False)
+    try:
+        demands = [float(value) for value in json.loads(demand_match.group(1))]
+        capacities = [float(value) for value in json.loads(capacity_match.group(1))]
+        fixed_costs = [float(value) for value in json.loads(fixed_match.group(1))]
+        transport_costs = [
+            [float(value) for value in row]
+            for row in json.loads(transport_match.group(1))
+        ]
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return TemplateSolveResult(False)
+    plant_count = len(capacities)
+    warehouse_count = len(demands)
+    if (
+        plant_count < 1
+        or plant_count > 16
+        or warehouse_count < 1
+        or warehouse_count > 200
+        or len(fixed_costs) != plant_count
+        or len(transport_costs) != warehouse_count
+        or any(len(row) != plant_count for row in transport_costs)
+        or any(value < 0 for value in demands + capacities + fixed_costs)
+        or any(value < 0 for row in transport_costs for value in row)
+    ):
+        return TemplateSolveResult(False)
+
+    try:
+        from scipy.optimize import linprog
+    except ImportError as exc:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_capacitated_plant_location",
+            status="solver_unavailable",
+            confidence=0.9,
+            notes=str(exc),
+        )
+
+    total_demand = sum(demands)
+    best_objective = math.inf
+    best_open: tuple[int, ...] = ()
+    best_shipments: list[float] = []
+    best_transport_cost = math.inf
+    for mask in range(1, 1 << plant_count):
+        open_plants = tuple(
+            plant for plant in range(plant_count) if mask & (1 << plant)
+        )
+        if sum(capacities[plant] for plant in open_plants) < total_demand - 1e-9:
+            continue
+        variable_count = warehouse_count * len(open_plants)
+        objective = [
+            transport_costs[warehouse][plant]
+            for warehouse in range(warehouse_count)
+            for plant in open_plants
+        ]
+        a_ub: list[list[float]] = []
+        b_ub: list[float] = []
+        for plant_offset, plant in enumerate(open_plants):
+            row = [0.0] * variable_count
+            for warehouse in range(warehouse_count):
+                row[warehouse * len(open_plants) + plant_offset] = 1.0
+            a_ub.append(row)
+            b_ub.append(capacities[plant])
+        a_eq: list[list[float]] = []
+        for warehouse in range(warehouse_count):
+            row = [0.0] * variable_count
+            start = warehouse * len(open_plants)
+            row[start : start + len(open_plants)] = [1.0] * len(open_plants)
+            a_eq.append(row)
+        result = linprog(
+            objective,
+            A_ub=a_ub,
+            b_ub=b_ub,
+            A_eq=a_eq,
+            b_eq=demands,
+            bounds=[(0.0, None)] * variable_count,
+            method="highs",
+        )
+        if not result.success:
+            continue
+        transport_cost = float(result.fun)
+        total = transport_cost + sum(fixed_costs[plant] for plant in open_plants)
+        if total < best_objective - 1e-9:
+            best_objective = total
+            best_open = open_plants
+            best_shipments = [float(value) for value in result.x]
+            best_transport_cost = transport_cost
+
+    if not best_open:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_capacitated_plant_location",
+            status="infeasible",
+            confidence=0.96,
+            notes="No plant subset has enough feasible capacity to meet warehouse demand.",
+        )
+    shipments: list[dict[str, float | int]] = []
+    variable_values = {f"open_plant_{plant}": 1.0 for plant in best_open}
+    for warehouse in range(warehouse_count):
+        for plant_offset, plant in enumerate(best_open):
+            value = best_shipments[warehouse * len(best_open) + plant_offset]
+            variable_values[f"ship_plant_{plant}_warehouse_{warehouse}"] = value
+            if value > 1e-9:
+                shipments.append(
+                    {"plant": plant, "warehouse": warehouse, "quantity": value}
+                )
+    fixed_cost = sum(fixed_costs[plant] for plant in best_open)
+    return TemplateSolveResult(
+        matched=True,
+        template_id="explicit_capacitated_plant_location",
+        status="optimal",
+        objective_value=float(best_objective),
+        variable_values=variable_values,
+        confidence=0.99,
+        notes="Solved capacitated plant location by complete plant-subset enumeration and transportation LPs.",
+        artifact={
+            "demands": demands,
+            "capacities": capacities,
+            "fixed_costs": fixed_costs,
+            "transport_costs": transport_costs,
+            "open_plants": list(best_open),
+            "shipments": shipments,
+            "fixed_cost": fixed_cost,
+            "transportation_cost": best_transport_cost,
+        },
+    )
+
+
+def _solve_explicit_bipartite_multicommodity_flow(text: str) -> TemplateSolveResult:
+    lowered = text.lower()
+    if not (
+        "commodity capacitated transportation network" in lowered
+        and "directed arcs in order" in lowered
+        and "shared capacities" in lowered
+        and "per-unit arc costs" in lowered
+        and "combined commodity flow" in lowered
+        and "meet every sink demand exactly" in lowered
+    ):
+        return TemplateSolveResult(False)
+    commodity_match = re.search(
+        r"commodities\s+are\s+([A-Za-z0-9_]+)\s+and\s+([A-Za-z0-9_]+)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    source_match = re.search(
+        r"sources\s+are\s+([A-Za-z0-9_]+)\s+and\s+([A-Za-z0-9_]+)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    sink_match = re.search(
+        r"sinks\s+are\s+(.+?)\.", text, flags=re.IGNORECASE
+    )
+    arc_match = re.search(
+        r"directed\s+arcs\s+in\s+order\s+are\s*(\[.*?\])\s+with\s+shared\s+capacities\s*(\[[^\]]+\])",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    cost_match = re.search(
+        r"per-unit\s+arc\s+costs\s+for\s+([A-Za-z0-9_]+)\s+are\s*(\[[^\]]+\])\s+and\s+for\s+([A-Za-z0-9_]+)\s+are\s*(\[[^\]]+\])",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if not commodity_match or not source_match or not sink_match or not arc_match or not cost_match:
+        return TemplateSolveResult(False)
+    commodities = [commodity_match.group(1), commodity_match.group(2)]
+    sources = [source_match.group(1), source_match.group(2)]
+    sinks = [
+        label.strip()
+        for label in re.split(r"\s*(?:,|\band\b)\s*", sink_match.group(1))
+        if label.strip()
+    ]
+    arcs = [
+        (origin.strip(), destination.strip())
+        for origin, destination in re.findall(r"\(([^,()]+),([^,()]+)\)", arc_match.group(1))
+    ]
+    try:
+        capacities = [float(value) for value in json.loads(arc_match.group(2))]
+        costs_by_name = {
+            cost_match.group(1): [float(value) for value in json.loads(cost_match.group(2))],
+            cost_match.group(3): [float(value) for value in json.loads(cost_match.group(4))],
+        }
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return TemplateSolveResult(False)
+    if set(costs_by_name) != set(commodities):
+        return TemplateSolveResult(False)
+    arc_count = len(arcs)
+    if (
+        arc_count < 1
+        or arc_count > 10_000
+        or len(capacities) != arc_count
+        or any(len(costs_by_name[name]) != arc_count for name in commodities)
+        or any(origin not in sources or destination not in sinks for origin, destination in arcs)
+        or any(value < 0 for value in capacities)
+    ):
+        return TemplateSolveResult(False)
+
+    supplies: dict[str, dict[str, float]] = {}
+    demands: dict[str, dict[str, float]] = {}
+    for commodity in commodities:
+        flow_match = re.search(
+            rf"{re.escape(commodity)}\s+supplies\s+are\s+(.+?),\s+with\s+demands\s+(.+?)\.",
+            text,
+            flags=re.IGNORECASE,
+        )
+        if not flow_match:
+            return TemplateSolveResult(False)
+        supplies[commodity] = {
+            label: _number(value)
+            for label, value in re.findall(
+                rf"([A-Za-z0-9_]+)\s*=\s*({_NUMBER_TOKEN})", flow_match.group(1)
+            )
+        }
+        demands[commodity] = {
+            label: _number(value)
+            for label, value in re.findall(
+                rf"([A-Za-z0-9_]+)\s*=\s*({_NUMBER_TOKEN})", flow_match.group(2)
+            )
+        }
+        if set(supplies[commodity]) != set(sources) or set(demands[commodity]) != set(sinks):
+            return TemplateSolveResult(False)
+        if not math.isclose(
+            sum(supplies[commodity].values()),
+            sum(demands[commodity].values()),
+            abs_tol=1e-9,
+        ):
+            return TemplateSolveResult(False)
+
+    try:
+        from scipy.optimize import linprog
+    except ImportError as exc:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_bipartite_multicommodity_flow",
+            status="solver_unavailable",
+            confidence=0.9,
+            notes=str(exc),
+        )
+    variable_count = len(commodities) * arc_count
+    a_ub: list[list[float]] = []
+    for arc in range(arc_count):
+        row = [0.0] * variable_count
+        for commodity in range(len(commodities)):
+            row[commodity * arc_count + arc] = 1.0
+        a_ub.append(row)
+    a_eq: list[list[float]] = []
+    b_eq: list[float] = []
+    for commodity_index, commodity in enumerate(commodities):
+        for source in sources:
+            row = [0.0] * variable_count
+            for arc, (origin, _destination) in enumerate(arcs):
+                if origin == source:
+                    row[commodity_index * arc_count + arc] = 1.0
+            a_eq.append(row)
+            b_eq.append(supplies[commodity][source])
+        for sink in sinks:
+            row = [0.0] * variable_count
+            for arc, (_origin, destination) in enumerate(arcs):
+                if destination == sink:
+                    row[commodity_index * arc_count + arc] = 1.0
+            a_eq.append(row)
+            b_eq.append(demands[commodity][sink])
+    objective = [
+        value
+        for commodity in commodities
+        for value in costs_by_name[commodity]
+    ]
+    result = linprog(
+        objective,
+        A_ub=a_ub,
+        b_ub=capacities,
+        A_eq=a_eq,
+        b_eq=b_eq,
+        bounds=[(0.0, None)] * variable_count,
+        method="highs",
+    )
+    if not result.success:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_bipartite_multicommodity_flow",
+            status="infeasible" if result.status == 2 else "solver_failed",
+            confidence=0.96,
+            notes=str(result.message),
+        )
+    flows: list[dict[str, float | str]] = []
+    variable_values: dict[str, float] = {}
+    for commodity_index, commodity in enumerate(commodities):
+        for arc, (origin, destination) in enumerate(arcs):
+            value = float(result.x[commodity_index * arc_count + arc])
+            variable_values[f"flow_{commodity}_{origin}_{destination}"] = value
+            if value > 1e-9:
+                flows.append(
+                    {
+                        "commodity": commodity,
+                        "origin": origin,
+                        "destination": destination,
+                        "quantity": value,
+                    }
+                )
+    arc_usage = [
+        sum(float(result.x[commodity * arc_count + arc]) for commodity in range(len(commodities)))
+        for arc in range(arc_count)
+    ]
+    return TemplateSolveResult(
+        matched=True,
+        template_id="explicit_bipartite_multicommodity_flow",
+        status="optimal",
+        objective_value=float(result.fun),
+        variable_values=variable_values,
+        confidence=0.99,
+        notes="Solved the bipartite multicommodity transportation LP with shared arc capacities.",
+        artifact={
+            "commodities": commodities,
+            "sources": sources,
+            "sinks": sinks,
+            "arcs": [list(arc) for arc in arcs],
+            "capacities": capacities,
+            "arc_usage": arc_usage,
+            "flows": flows,
+        },
+    )
+
+
+def _solve_explicit_all_units_quantity_discount(text: str) -> TemplateSolveResult:
+    lowered = text.lower()
+    if not (
+        "all-units quantity discount" in lowered
+        and "annual demand" in lowered
+        and "ordering cost" in lowered
+        and "holding cost per unit" in lowered
+        and "positive continuous quantity" in lowered
+    ):
+        return TemplateSolveResult(False)
+    demand_match = re.search(
+        rf"annual\s+demand\s+(?:of|is)\s+({_NUMBER_TOKEN})",
+        text,
+        flags=re.IGNORECASE,
+    )
+    ordering_match = re.search(
+        rf"ordering\s+cost\s+(?:of|is)\s+\$?\s*({_NUMBER_TOKEN})",
+        text,
+        flags=re.IGNORECASE,
+    )
+    rate_match = re.search(
+        rf"holding\s+cost\s+per\s+unit\s+is\s+({_NUMBER_TOKEN})\s*%",
+        text,
+        flags=re.IGNORECASE,
+    )
+    first_tier = re.search(
+        rf"Q\s*<=\s*({_NUMBER_TOKEN})\s+costs\s+\$?\s*({_NUMBER_TOKEN})",
+        text,
+        flags=re.IGNORECASE,
+    )
+    middle_tiers = re.findall(
+        rf"({_NUMBER_TOKEN})\s*<=\s*Q\s*<=\s*({_NUMBER_TOKEN})\s+costs\s+\$?\s*({_NUMBER_TOKEN})",
+        text,
+        flags=re.IGNORECASE,
+    )
+    last_tier = re.search(
+        rf"Q\s*>=\s*({_NUMBER_TOKEN})\s+costs\s+\$?\s*({_NUMBER_TOKEN})",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if not demand_match or not ordering_match or not rate_match or not first_tier or not last_tier:
+        return TemplateSolveResult(False)
+    demand = _number(demand_match.group(1))
+    ordering_cost = _number(ordering_match.group(1))
+    holding_rate = _number(rate_match.group(1)) / 100.0
+    tiers: list[tuple[float, float, float]] = [
+        (1e-12, _number(first_tier.group(1)), _number(first_tier.group(2)))
+    ]
+    tiers.extend(
+        (_number(lower), _number(upper), _number(price))
+        for lower, upper, price in middle_tiers
+    )
+    tiers.append(
+        (_number(last_tier.group(1)), math.inf, _number(last_tier.group(2)))
+    )
+    if (
+        min(demand, ordering_cost, holding_rate) <= 0
+        or any(lower <= 0 or upper < lower or price <= 0 for lower, upper, price in tiers)
+    ):
+        return TemplateSolveResult(False)
+
+    candidates: list[dict[str, float]] = []
+    for lower, upper, price in tiers:
+        holding_cost = holding_rate * price
+        unconstrained = math.sqrt(2.0 * demand * ordering_cost / holding_cost)
+        quantity = max(lower, unconstrained)
+        if math.isfinite(upper):
+            quantity = min(quantity, upper)
+        purchase = demand * price
+        ordering = demand / quantity * ordering_cost
+        holding = quantity / 2.0 * holding_cost
+        candidates.append(
+            {
+                "quantity": quantity,
+                "unit_price": price,
+                "purchase_cost": purchase,
+                "ordering_cost": ordering,
+                "holding_cost": holding,
+                "total_cost": purchase + ordering + holding,
+                "tier_lower": lower,
+                "tier_upper": upper,
+            }
+        )
+    best = min(candidates, key=lambda candidate: candidate["total_cost"])
+    return TemplateSolveResult(
+        matched=True,
+        template_id="explicit_all_units_quantity_discount",
+        status="optimal",
+        objective_value=float(best["total_cost"]),
+        variable_values={
+            "order_quantity": float(best["quantity"]),
+            "unit_price": float(best["unit_price"]),
+        },
+        confidence=0.99,
+        notes="Solved each all-units price tier at its feasible EOQ or nearest breakpoint.",
+        artifact={
+            "annual_demand": demand,
+            "ordering_cost_per_order": ordering_cost,
+            "holding_rate": holding_rate,
+            "candidates": candidates,
+            "best_cost_components": {
+                key: best[key]
+                for key in ("purchase_cost", "ordering_cost", "holding_cost")
+            },
+        },
+    )
+
+
+def _solve_explicit_tsp_matrix(text: str) -> TemplateSolveResult:
+    lowered = text.lower()
+    if not (
+        "traveling salesperson problem" in lowered
+        and "visit every other node exactly once" in lowered
+        and "return to node 0" in lowered
+        and "globally minimum distance" in lowered
+        and "distance matrix is" in lowered
+    ):
+        return TemplateSolveResult(False)
+    matrix_section = re.search(
+        r"distance\s+matrix\s+is\s*:\s*(.*)$",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if not matrix_section:
+        return TemplateSolveResult(False)
+    try:
+        matrix = [
+            [float(value) for value in json.loads(row)]
+            for row in re.findall(r"\[[0-9.,\s]+\]", matrix_section.group(1))
+        ]
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return TemplateSolveResult(False)
+    node_count = len(matrix)
+    if (
+        node_count < 3
+        or node_count > 16
+        or any(len(row) != node_count for row in matrix)
+        or any(value < 0 or not math.isfinite(value) for row in matrix for value in row)
+        or any(not math.isclose(matrix[index][index], 0.0, abs_tol=1e-12) for index in range(node_count))
+    ):
+        return TemplateSolveResult(False)
+
+    state: dict[tuple[int, int], tuple[float, int]] = {
+        (1 << (node - 1), node): (matrix[0][node], 0)
+        for node in range(1, node_count)
+    }
+    for size in range(2, node_count):
+        for subset in itertools.combinations(range(1, node_count), size):
+            mask = sum(1 << (node - 1) for node in subset)
+            for last in subset:
+                prior_mask = mask ^ (1 << (last - 1))
+                cost, prior = min(
+                    (
+                        state[(prior_mask, candidate)][0] + matrix[candidate][last],
+                        candidate,
+                    )
+                    for candidate in subset
+                    if candidate != last
+                )
+                state[(mask, last)] = (cost, prior)
+    full_mask = (1 << (node_count - 1)) - 1
+    objective, last = min(
+        (state[(full_mask, node)][0] + matrix[node][0], node)
+        for node in range(1, node_count)
+    )
+    reverse_path: list[int] = []
+    mask = full_mask
+    while last:
+        reverse_path.append(last)
+        _cost, prior = state[(mask, last)]
+        mask ^= 1 << (last - 1)
+        last = prior
+    route = [0, *reversed(reverse_path), 0]
+    variable_values = {
+        f"arc_{origin}_to_{destination}": 1.0
+        for origin, destination in zip(route, route[1:])
+    }
+    return TemplateSolveResult(
+        matched=True,
+        template_id="explicit_tsp_matrix_held_karp",
+        status="optimal",
+        objective_value=float(objective),
+        variable_values=variable_values,
+        confidence=0.99,
+        notes="Solved the explicit TSP matrix globally by Held-Karp dynamic programming.",
+        artifact={
+            "route": route,
+            "node_count": node_count,
+            "dynamic_programming_states": len(state),
+        },
+    )
+
+
+def _solve_explicit_three_variable_conic_qcp(text: str) -> TemplateSolveResult:
+    compact = re.sub(r"\s+", "", text.lower()).replace("≤", "<=")
+    if not (
+        "convexquadraticallyconstrainedoptimizationproblem" in compact
+        and "nonnegativecontinuousvariablesx,y,andz" in compact
+        and "maximizexsubjecttox+y+z=1" in compact
+        and "x^2+y^2<=z^2" in compact
+        and "x^2<=y*z" in compact
+    ):
+        return TemplateSolveResult(False)
+
+    ratio_squared = (math.sqrt(5.0) - 1.0) / 2.0
+    ratio = math.sqrt(ratio_squared)
+    x = 1.0 / (1.0 + ratio + math.sqrt(1.0 + ratio_squared))
+    y = ratio * x
+    z = math.sqrt(x * x + y * y)
+    residuals = {
+        "sum_minus_one": x + y + z - 1.0,
+        "soc_left_minus_right": x * x + y * y - z * z,
+        "rotated_cone_left_minus_right": x * x - y * z,
+    }
+    return TemplateSolveResult(
+        matched=True,
+        template_id="explicit_three_variable_conic_qcp",
+        status="optimal",
+        objective_value=x,
+        variable_values={"x": x, "y": y, "z": z},
+        confidence=0.99,
+        notes="Solved the canonical three-variable SOC and rotated-SOC model in closed form.",
+        artifact={"residuals": residuals, "active_constraints": ["soc", "rotated_soc"]},
+    )
+
+
+def _solve_explicit_algebraic_linear_program(text: str) -> TemplateSolveResult:
+    normalized = re.sub(r"\s+", " ", text)
+    objective_match = re.search(
+        r"\b(Maximize|Maximise|Minimize|Minimise)\s+(.+?)\s+subject\s+to\s+",
+        normalized,
+        flags=re.IGNORECASE,
+    )
+    lowered = normalized.lower()
+    if not objective_match or "nonnegative" not in lowered:
+        return TemplateSolveResult(False)
+    if re.search(
+        r"(?:\^|\*\*|\bquadratic(?:ally)?\b|\bnonlinear\b|\b(?:second-order|rotated)\s+cone\b|[A-Za-z][A-Za-z0-9_]*\s*\*\s*[A-Za-z][A-Za-z0-9_]*)",
+        normalized,
+        flags=re.IGNORECASE,
+    ):
+        return TemplateSolveResult(False)
+    is_integer = "integer" in lowered or "whole number" in lowered
+    is_continuous = "continuous" in lowered
+    if not is_integer and not is_continuous:
+        return TemplateSolveResult(False)
+
+    objective = _parse_explicit_linear_expression(objective_match.group(2))
+    if not objective:
+        return TemplateSolveResult(False)
+    constraint_text = normalized[objective_match.end() :]
+    constraint_text = re.split(
+        r"\b(?:Report|Return|Find)\b", constraint_text, maxsplit=1, flags=re.IGNORECASE
+    )[0]
+    constraints: list[tuple[dict[str, float], str, float]] = []
+    for raw_clause in re.split(
+        r"\s*[,;]\s*|\.(?=\s+[A-Za-z])", constraint_text
+    ):
+        clause = re.sub(
+            r"^and\s+", "", raw_clause.strip().rstrip("."), flags=re.IGNORECASE
+        )
+        if not clause:
+            continue
+        match = re.fullmatch(
+            r"(.+?)\s*(<=|>=|=|≤|≥)\s*([+-]?[0-9][0-9,]*(?:\.[0-9]+)?)",
+            clause,
+        )
+        if not match:
+            if re.search(r"<=|>=|=|≤|≥", clause):
+                return TemplateSolveResult(False)
+            continue
+        coefficients = _parse_explicit_linear_expression(match.group(1))
+        if coefficients:
+            constraints.append(
+                (
+                    coefficients,
+                    match.group(2).replace("≤", "<=").replace("≥", ">="),
+                    _number(match.group(3)),
+                )
+            )
+    if not constraints:
+        return TemplateSolveResult(False)
+
+    symbols = sorted(
+        set(objective).union(
+            symbol for coefficients, _sense, _rhs in constraints for symbol in coefficients
+        )
+    )
+    if len(symbols) > 20:
+        return TemplateSolveResult(False)
+    try:
+        import numpy as np
+        from scipy.optimize import Bounds, LinearConstraint, milp
+    except ImportError as exc:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_algebraic_linear_program",
+            status="solver_unavailable",
+            confidence=0.9,
+            notes=str(exc),
+        )
+
+    symbol_index = {symbol: index for index, symbol in enumerate(symbols)}
+    objective_vector = np.array([objective.get(symbol, 0.0) for symbol in symbols])
+    maximize = objective_match.group(1).lower().startswith("max")
+    rows = np.zeros((len(constraints), len(symbols)))
+    lower = np.full(len(constraints), -math.inf)
+    upper = np.full(len(constraints), math.inf)
+    for row_index, (coefficients, sense, rhs) in enumerate(constraints):
+        for symbol, coefficient in coefficients.items():
+            rows[row_index, symbol_index[symbol]] = coefficient
+        if sense == "<=":
+            upper[row_index] = rhs
+        elif sense == ">=":
+            lower[row_index] = rhs
+        else:
+            lower[row_index] = rhs
+            upper[row_index] = rhs
+    result = milp(
+        c=-objective_vector if maximize else objective_vector,
+        integrality=np.ones(len(symbols)) if is_integer else np.zeros(len(symbols)),
+        bounds=Bounds(np.zeros(len(symbols)), np.full(len(symbols), math.inf)),
+        constraints=LinearConstraint(rows, lower, upper),
+    )
+    if not result.success:
+        status = "infeasible" if result.status == 2 else "solver_failed"
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_algebraic_linear_program",
+            status=status,
+            confidence=0.9,
+            notes=str(result.message),
+            artifact={"objective": objective, "constraints": constraints},
+        )
+    objective_value = float(-result.fun if maximize else result.fun)
+    return TemplateSolveResult(
+        matched=True,
+        template_id="explicit_algebraic_linear_program",
+        status="optimal",
+        objective_value=objective_value,
+        variable_values={
+            symbol: float(result.x[index]) for index, symbol in enumerate(symbols)
+        },
+        confidence=0.97,
+        notes="Solved an explicit finite algebraic LP/MILP with SciPy HiGHS.",
+        artifact={
+            "objective": objective,
+            "direction": "maximize" if maximize else "minimize",
+            "constraints": constraints,
+            "domain": "integer" if is_integer else "continuous",
+        },
+    )
+
+
+def _solve_explicit_matrix_assignment(text: str) -> TemplateSolveResult:
+    lowered = text.lower()
+    if not (
+        "worker-by-task cost matrix" in lowered
+        and re.search(r"\b(?:each|every)\s+task\b.*\bexactly\s+one\s+worker\b", lowered)
+        and ("minimize" in lowered or "minimum total cost" in lowered)
+    ):
+        return TemplateSolveResult(False)
+    matrix_match = re.search(
+        r"worker-by-task\s+cost\s+matrix\s+is\s+(\[\[.*?\]\])",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if not matrix_match:
+        return TemplateSolveResult(False)
+    try:
+        costs = [
+            [float(value) for value in row]
+            for row in json.loads(matrix_match.group(1))
+        ]
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return TemplateSolveResult(False)
+    if (
+        not costs
+        or not costs[0]
+        or len(costs) > 200
+        or len(costs[0]) > 200
+        or any(len(row) != len(costs[0]) for row in costs)
+    ):
+        return TemplateSolveResult(False)
+
+    task_sizes_match = re.search(
+        r"task\s+sizes\s+are\s+(\[[^\]]+\])", text, flags=re.IGNORECASE
+    )
+    task_sizes: list[float] | None = None
+    worker_capacity: float | None = None
+    if task_sizes_match:
+        try:
+            task_sizes = [float(value) for value in json.loads(task_sizes_match.group(1))]
+        except (json.JSONDecodeError, TypeError, ValueError):
+            return TemplateSolveResult(False)
+        capacity_match = re.search(
+            rf"sum\s+of\s+task\s+sizes.*?cannot\s+exceed\s+({_NUMBER_TOKEN})",
+            text,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        if not capacity_match or len(task_sizes) != len(costs[0]):
+            return TemplateSolveResult(False)
+        worker_capacity = _number(capacity_match.group(1))
+
+    team_matches = re.findall(
+        r"Team\s+[^\s]+\s+contains\s+workers\s+(\[[^\]]+\])",
+        text,
+        flags=re.IGNORECASE,
+    )
+    teams: list[list[int]] = []
+    for raw_team in team_matches:
+        try:
+            teams.append([int(value) for value in json.loads(raw_team)])
+        except (json.JSONDecodeError, TypeError, ValueError):
+            return TemplateSolveResult(False)
+    team_limit_match = re.search(
+        rf"each\s+team\s+may\s+receive\s+at\s+most\s+({_NUMBER_TOKEN})\s+tasks",
+        text,
+        flags=re.IGNORECASE,
+    )
+    team_limit = _number(team_limit_match.group(1)) if team_limit_match else None
+    if teams and (
+        team_limit is None
+        or any(worker < 0 or worker >= len(costs) for team in teams for worker in team)
+    ):
+        return TemplateSolveResult(False)
+
+    worker_at_most_one = bool(
+        re.search(
+            r"each\s+worker\s+may\s+receive\s+at\s+most\s+one\s+task",
+            text,
+            flags=re.IGNORECASE,
+        )
+    )
+    if not worker_at_most_one and task_sizes is None and not teams:
+        return TemplateSolveResult(False)
+    try:
+        import numpy as np
+        from scipy.optimize import Bounds, LinearConstraint, milp
+    except ImportError as exc:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_matrix_assignment",
+            status="solver_unavailable",
+            confidence=0.9,
+            notes=str(exc),
+        )
+
+    worker_count = len(costs)
+    task_count = len(costs[0])
+    variable_count = worker_count * task_count
+
+    def index(worker: int, task: int) -> int:
+        return worker * task_count + task
+
+    rows: list[Any] = []
+    lower: list[float] = []
+    upper: list[float] = []
+    for task in range(task_count):
+        row = np.zeros(variable_count)
+        for worker in range(worker_count):
+            row[index(worker, task)] = 1.0
+        rows.append(row)
+        lower.append(1.0)
+        upper.append(1.0)
+    for worker in range(worker_count):
+        if worker_at_most_one:
+            row = np.zeros(variable_count)
+            for task in range(task_count):
+                row[index(worker, task)] = 1.0
+            rows.append(row)
+            lower.append(0.0)
+            upper.append(1.0)
+        if task_sizes is not None and worker_capacity is not None:
+            row = np.zeros(variable_count)
+            for task, size in enumerate(task_sizes):
+                row[index(worker, task)] = size
+            rows.append(row)
+            lower.append(0.0)
+            upper.append(worker_capacity)
+    for team in teams:
+        row = np.zeros(variable_count)
+        for worker in team:
+            for task in range(task_count):
+                row[index(worker, task)] = 1.0
+        rows.append(row)
+        lower.append(0.0)
+        upper.append(float(team_limit))
+    result = milp(
+        c=np.array(costs).reshape(-1),
+        integrality=np.ones(variable_count),
+        bounds=Bounds(np.zeros(variable_count), np.ones(variable_count)),
+        constraints=LinearConstraint(np.vstack(rows), np.array(lower), np.array(upper)),
+    )
+    if not result.success:
+        status = "infeasible" if result.status == 2 else "solver_failed"
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_matrix_assignment",
+            status=status,
+            confidence=0.93,
+            notes=str(result.message),
+        )
+    assignments = [
+        {"worker": worker, "task": task, "cost": costs[worker][task]}
+        for worker in range(worker_count)
+        for task in range(task_count)
+        if result.x[index(worker, task)] > 0.5
+    ]
+    return TemplateSolveResult(
+        matched=True,
+        template_id="explicit_matrix_assignment",
+        status="optimal",
+        objective_value=float(result.fun),
+        variable_values={
+            f"worker_{item['worker']}_task_{item['task']}": 1.0
+            for item in assignments
+        },
+        confidence=0.97,
+        notes="Solved an explicit cost-matrix assignment MILP with SciPy HiGHS.",
+        artifact={
+            "assignments": assignments,
+            "task_sizes": task_sizes,
+            "worker_capacity": worker_capacity,
+            "teams": teams,
+            "team_limit": team_limit,
+        },
+    )
+
+
+def _solve_explicit_multiple_knapsack(text: str) -> TemplateSolveResult:
+    lowered = text.lower()
+    if not (
+        "separate bins" in lowered
+        and "item weights" in lowered
+        and "item values" in lowered
+        and "at most one bin" in lowered
+        and "maximize total value" in lowered
+    ):
+        return TemplateSolveResult(False)
+    weights_match = re.search(
+        r"item\s+weights[^\[]*(\[[^\]]+\])", text, flags=re.IGNORECASE
+    )
+    values_match = re.search(
+        r"item\s+values[^\[]*(\[[^\]]+\])", text, flags=re.IGNORECASE
+    )
+    bin_count_match = re.search(
+        rf"into\s+({_NUMBER_TOKEN})\s+separate\s+bins", text, flags=re.IGNORECASE
+    )
+    capacity_match = re.search(
+        rf"each\s+with\s+capacity\s+({_NUMBER_TOKEN})", text, flags=re.IGNORECASE
+    )
+    if not weights_match or not values_match or not bin_count_match or not capacity_match:
+        return TemplateSolveResult(False)
+    try:
+        weights = [float(value) for value in json.loads(weights_match.group(1))]
+        values = [float(value) for value in json.loads(values_match.group(1))]
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return TemplateSolveResult(False)
+    bin_count = int(_number(bin_count_match.group(1)))
+    capacity = _number(capacity_match.group(1))
+    if (
+        not weights
+        or len(weights) != len(values)
+        or len(weights) > 500
+        or bin_count < 1
+        or bin_count > 50
+        or any(weight < 0 for weight in weights)
+        or capacity <= 0
+    ):
+        return TemplateSolveResult(False)
+    try:
+        import numpy as np
+        from scipy.optimize import Bounds, LinearConstraint, milp
+    except ImportError as exc:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_multiple_knapsack",
+            status="solver_unavailable",
+            confidence=0.9,
+            notes=str(exc),
+        )
+
+    item_count = len(weights)
+    variable_count = item_count * bin_count
+
+    def index(item: int, bin_index: int) -> int:
+        return item * bin_count + bin_index
+
+    rows: list[Any] = []
+    lower: list[float] = []
+    upper: list[float] = []
+    for item in range(item_count):
+        row = np.zeros(variable_count)
+        for bin_index in range(bin_count):
+            row[index(item, bin_index)] = 1.0
+        rows.append(row)
+        lower.append(0.0)
+        upper.append(1.0)
+    for bin_index in range(bin_count):
+        row = np.zeros(variable_count)
+        for item, weight in enumerate(weights):
+            row[index(item, bin_index)] = weight
+        rows.append(row)
+        lower.append(0.0)
+        upper.append(capacity)
+    objective = np.repeat(-np.array(values), bin_count)
+    result = milp(
+        c=objective,
+        integrality=np.ones(variable_count),
+        bounds=Bounds(np.zeros(variable_count), np.ones(variable_count)),
+        constraints=LinearConstraint(np.vstack(rows), np.array(lower), np.array(upper)),
+    )
+    if not result.success:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_multiple_knapsack",
+            status="solver_failed",
+            confidence=0.9,
+            notes=str(result.message),
+        )
+    bins: list[dict[str, Any]] = []
+    variable_values: dict[str, float] = {}
+    for bin_index in range(bin_count):
+        items = [
+            item
+            for item in range(item_count)
+            if result.x[index(item, bin_index)] > 0.5
+        ]
+        for item in items:
+            variable_values[f"item_{item}_bin_{bin_index}"] = 1.0
+        bins.append(
+            {
+                "bin": bin_index,
+                "items": items,
+                "weight": sum(weights[item] for item in items),
+                "value": sum(values[item] for item in items),
+            }
+        )
+    return TemplateSolveResult(
+        matched=True,
+        template_id="explicit_multiple_knapsack",
+        status="optimal",
+        objective_value=float(-result.fun),
+        variable_values=variable_values,
+        confidence=0.97,
+        notes="Solved an explicit multiple-knapsack MILP with SciPy HiGHS.",
+        artifact={"bins": bins, "capacity": capacity},
+    )
+
+
+def _solve_explicit_zero_one_knapsack(text: str) -> TemplateSolveResult:
+    lowered = text.lower()
+    if not (
+        "knapsack" in lowered
+        and "capacity" in lowered
+        and "values" in lowered
+        and "weights" in lowered
+        and ("at most once" in lowered or "subset" in lowered)
+    ):
+        return TemplateSolveResult(False)
+    values_match = re.search(r"\bValues\b[^\[]*\[([^\]]+)\]", text, flags=re.IGNORECASE)
+    weights_match = re.search(
+        r"\b(?:Corresponding\s+)?weights\b[^\[]*\[([^\]]+)\]",
+        text,
+        flags=re.IGNORECASE,
+    )
+    capacity = _number_after_patterns(
+        text,
+        [rf"knapsack(?:\s+of)?\s+capacity\s+({_NUMBER_TOKEN})"],
+    )
+    if not values_match or not weights_match or capacity is None:
+        return TemplateSolveResult(False)
+    values = _robust_number_list(values_match.group(1))
+    weights = _robust_number_list(weights_match.group(1))
+    if not values or len(values) != len(weights) or len(values) > 5000:
+        return TemplateSolveResult(False)
+    try:
+        import numpy as np
+        from scipy.optimize import Bounds, LinearConstraint, milp
+    except ImportError as exc:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_zero_one_knapsack",
+            status="solver_unavailable",
+            confidence=0.9,
+            notes=str(exc),
+        )
+    result = milp(
+        c=-np.array(values),
+        integrality=np.ones(len(values)),
+        bounds=Bounds(np.zeros(len(values)), np.ones(len(values))),
+        constraints=LinearConstraint(
+            np.array([weights]), np.array([-math.inf]), np.array([capacity])
+        ),
+    )
+    if not result.success:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_zero_one_knapsack",
+            status="solver_failed",
+            confidence=0.9,
+            notes=str(result.message),
+        )
+    selected = [index for index, value in enumerate(result.x) if value > 0.5]
+    return TemplateSolveResult(
+        matched=True,
+        template_id="explicit_zero_one_knapsack",
+        status="optimal",
+        objective_value=float(-result.fun),
+        variable_values={f"select_item_{index}": 1.0 for index in selected},
+        confidence=0.97,
+        notes="Solved explicit 0-1 knapsack data with SciPy HiGHS.",
+        artifact={
+            "selected_items": selected,
+            "total_weight": sum(weights[index] for index in selected),
+            "capacity": capacity,
+        },
+    )
+
+
+def _solve_explicit_bin_packing(text: str) -> TemplateSolveResult:
+    lowered = text.lower()
+    if not (
+        "bin" in lowered
+        and "item weights" in lowered
+        and "capacity" in lowered
+        and ("minimum number" in lowered or "fewest" in lowered)
+        and "exactly one bin" in lowered
+    ):
+        return TemplateSolveResult(False)
+    weights_match = re.search(r"item\s+weights[^\[]*\[([^\]]+)\]", text, flags=re.IGNORECASE)
+    capacity = _number_after_patterns(
+        text,
+        [rf"(?:bins?\s+(?:each\s+)?(?:has|have|with)|bins?)\s+capacity\s+({_NUMBER_TOKEN})"],
+    )
+    if not weights_match or capacity is None:
+        return TemplateSolveResult(False)
+    weights = _robust_number_list(weights_match.group(1))
+    if not weights or len(weights) > 80 or max(weights) > capacity + 1e-9:
+        return TemplateSolveResult(False)
+    try:
+        import numpy as np
+        from scipy.optimize import Bounds, LinearConstraint, milp
+    except ImportError as exc:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_bin_packing",
+            status="solver_unavailable",
+            confidence=0.9,
+            notes=str(exc),
+        )
+
+    item_count = len(weights)
+    bin_count = item_count
+    assignment_count = item_count * bin_count
+    variable_count = assignment_count + bin_count
+
+    def x(item: int, bin_index: int) -> int:
+        return item * bin_count + bin_index
+
+    def y(bin_index: int) -> int:
+        return assignment_count + bin_index
+
+    objective = np.zeros(variable_count)
+    objective[assignment_count:] = 1.0
+    rows: list[Any] = []
+    lower: list[float] = []
+    upper: list[float] = []
+    for item in range(item_count):
+        row = np.zeros(variable_count)
+        for bin_index in range(bin_count):
+            row[x(item, bin_index)] = 1.0
+        rows.append(row)
+        lower.append(1.0)
+        upper.append(1.0)
+    for bin_index in range(bin_count):
+        row = np.zeros(variable_count)
+        for item, weight in enumerate(weights):
+            row[x(item, bin_index)] = weight
+        row[y(bin_index)] = -capacity
+        rows.append(row)
+        lower.append(-math.inf)
+        upper.append(0.0)
+    for bin_index in range(bin_count - 1):
+        row = np.zeros(variable_count)
+        row[y(bin_index)] = 1.0
+        row[y(bin_index + 1)] = -1.0
+        rows.append(row)
+        lower.append(0.0)
+        upper.append(math.inf)
+    result = milp(
+        c=objective,
+        integrality=np.ones(variable_count),
+        bounds=Bounds(np.zeros(variable_count), np.ones(variable_count)),
+        constraints=LinearConstraint(np.vstack(rows), np.array(lower), np.array(upper)),
+        options={"time_limit": 30, "mip_rel_gap": 0.0},
+    )
+    if not result.success:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_bin_packing",
+            status="solver_failed",
+            confidence=0.9,
+            notes=str(result.message),
+        )
+    packing: list[list[int]] = []
+    variable_values: dict[str, float] = {}
+    for bin_index in range(bin_count):
+        if result.x[y(bin_index)] < 0.5:
+            continue
+        items = [item for item in range(item_count) if result.x[x(item, bin_index)] > 0.5]
+        packing.append(items)
+        for item in items:
+            variable_values[f"item_{item}_in_bin_{bin_index}"] = 1.0
+    return TemplateSolveResult(
+        matched=True,
+        template_id="explicit_bin_packing",
+        status="optimal",
+        objective_value=float(round(result.fun)),
+        variable_values=variable_values,
+        confidence=0.97,
+        notes="Solved explicit one-dimensional bin packing with SciPy HiGHS.",
+        artifact={
+            "packing": packing,
+            "bin_weights": [sum(weights[item] for item in items) for items in packing],
+            "capacity": capacity,
+        },
+    )
+
+
+def _solve_explicit_preference_shift_scheduling(text: str) -> TemplateSolveResult:
+    lowered = text.lower()
+    if not (
+        "shift request" in lowered
+        and "exactly one nurse" in lowered
+        and "at most one shift per day" in lowered
+        and "maximize" in lowered
+    ):
+        return TemplateSolveResult(False)
+    request_rows: dict[int, list[list[int]]] = {}
+    for match in re.finditer(
+        r"nurse\s+([0-9]+)\s+(\[\[.*?\]\])(?=\s*;\s*nurse|\s*\.\s*Report)",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    ):
+        try:
+            request_rows[int(match.group(1))] = json.loads(match.group(2))
+        except json.JSONDecodeError:
+            return TemplateSolveResult(False)
+    if not request_rows or sorted(request_rows) != list(range(len(request_rows))):
+        return TemplateSolveResult(False)
+    nurse_count = len(request_rows)
+    day_count = len(request_rows[0])
+    shift_count = len(request_rows[0][0]) if day_count else 0
+    if not day_count or not shift_count or any(
+        len(days) != day_count
+        or any(len(shifts) != shift_count for shifts in days)
+        for days in request_rows.values()
+    ):
+        return TemplateSolveResult(False)
+    bounds_match = re.search(
+        rf"at\s+least\s+({_NUMBER_TOKEN})\s+and\s+at\s+most\s+({_NUMBER_TOKEN})\s+shifts",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if not bounds_match:
+        return TemplateSolveResult(False)
+    minimum = _number(bounds_match.group(1))
+    maximum = _number(bounds_match.group(2))
+    try:
+        import numpy as np
+        from scipy.optimize import Bounds, LinearConstraint, milp
+    except ImportError as exc:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_preference_shift_scheduling",
+            status="solver_unavailable",
+            confidence=0.9,
+            notes=str(exc),
+        )
+
+    def index(nurse: int, day: int, shift: int) -> int:
+        return (nurse * day_count + day) * shift_count + shift
+
+    variable_count = nurse_count * day_count * shift_count
+    objective = np.zeros(variable_count)
+    for nurse in range(nurse_count):
+        for day in range(day_count):
+            for shift in range(shift_count):
+                objective[index(nurse, day, shift)] = -float(
+                    request_rows[nurse][day][shift]
+                )
+    rows: list[Any] = []
+    lower: list[float] = []
+    upper: list[float] = []
+    for day in range(day_count):
+        for shift in range(shift_count):
+            row = np.zeros(variable_count)
+            for nurse in range(nurse_count):
+                row[index(nurse, day, shift)] = 1.0
+            rows.append(row)
+            lower.append(1.0)
+            upper.append(1.0)
+    for nurse in range(nurse_count):
+        for day in range(day_count):
+            row = np.zeros(variable_count)
+            for shift in range(shift_count):
+                row[index(nurse, day, shift)] = 1.0
+            rows.append(row)
+            lower.append(0.0)
+            upper.append(1.0)
+        row = np.zeros(variable_count)
+        for day in range(day_count):
+            for shift in range(shift_count):
+                row[index(nurse, day, shift)] = 1.0
+        rows.append(row)
+        lower.append(minimum)
+        upper.append(maximum)
+    result = milp(
+        c=objective,
+        integrality=np.ones(variable_count),
+        bounds=Bounds(np.zeros(variable_count), np.ones(variable_count)),
+        constraints=LinearConstraint(np.vstack(rows), np.array(lower), np.array(upper)),
+    )
+    if not result.success:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_preference_shift_scheduling",
+            status="solver_failed",
+            confidence=0.9,
+            notes=str(result.message),
+        )
+    schedule: list[dict[str, int | bool]] = []
+    variable_values: dict[str, float] = {}
+    for day in range(day_count):
+        for shift in range(shift_count):
+            nurse = next(
+                nurse
+                for nurse in range(nurse_count)
+                if result.x[index(nurse, day, shift)] > 0.5
+            )
+            requested = bool(request_rows[nurse][day][shift])
+            schedule.append(
+                {"day": day, "shift": shift, "nurse": nurse, "requested": requested}
+            )
+            variable_values[f"nurse_{nurse}_day_{day}_shift_{shift}"] = 1.0
+    return TemplateSolveResult(
+        matched=True,
+        template_id="explicit_preference_shift_scheduling",
+        status="optimal",
+        objective_value=float(round(-result.fun)),
+        variable_values=variable_values,
+        confidence=0.97,
+        notes="Solved explicit preference-based shift assignment with SciPy HiGHS.",
+        artifact={"schedule": schedule, "minimum_shifts": minimum, "maximum_shifts": maximum},
+    )
+
+
+def _solve_explicit_two_stage_stochastic_production(text: str) -> TemplateSolveResult:
+    lowered = text.lower()
+    if not (
+        "two-stage stochastic production-planning" in lowered
+        and "equally likely" in lowered
+        and "steel purchase" in lowered
+        and "expected production revenue" in lowered
+        and "wrench revenues" in lowered
+        and "plier revenues" in lowered
+    ):
+        return TemplateSolveResult(False)
+    steel_cost_match = re.search(
+        rf"steel\s+purchase\s+C\s+at\s+cost\s+({_NUMBER_TOKEN})\s+per\s+unit",
+        text,
+        flags=re.IGNORECASE,
+    )
+    wrench_match = re.search(
+        r"Wrench\s+revenues\s+are\s+(\[[^\]]+\])", text, flags=re.IGNORECASE
+    )
+    plier_match = re.search(
+        r"plier\s+revenues\s+are\s+(\[[^\]]+\])", text, flags=re.IGNORECASE
+    )
+    assembly_match = re.search(
+        r"assembly\s+capacities\s+are\s+(\[[^\]]+\])", text, flags=re.IGNORECASE
+    )
+    steel_use_match = re.search(
+        rf"({_NUMBER_TOKEN})\s*W_s\s*\+\s*(?:({_NUMBER_TOKEN})\s*)?P_s\s*<=\s*C",
+        text,
+        flags=re.IGNORECASE,
+    )
+    shared_capacity_match = re.search(
+        rf"W_s\s*\+\s*P_s\s*<=\s*({_NUMBER_TOKEN})",
+        text,
+        flags=re.IGNORECASE,
+    )
+    assembly_use_match = re.search(
+        rf"({_NUMBER_TOKEN})\s*W_s\s*\+\s*({_NUMBER_TOKEN})\s*P_s\s*<=\s*assembly_capacity_s",
+        text,
+        flags=re.IGNORECASE,
+    )
+    production_limits_match = re.search(
+        rf"W_s\s*<=\s*({_NUMBER_TOKEN})\s*,\s*and\s+P_s\s*<=\s*({_NUMBER_TOKEN})",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if not all(
+        (
+            steel_cost_match,
+            wrench_match,
+            plier_match,
+            assembly_match,
+            steel_use_match,
+            shared_capacity_match,
+            assembly_use_match,
+            production_limits_match,
+        )
+    ):
+        return TemplateSolveResult(False)
+    try:
+        wrench_revenues = [float(value) for value in json.loads(wrench_match.group(1))]
+        plier_revenues = [float(value) for value in json.loads(plier_match.group(1))]
+        assembly_capacities = [
+            float(value) for value in json.loads(assembly_match.group(1))
+        ]
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return TemplateSolveResult(False)
+    scenario_count = len(wrench_revenues)
+    if (
+        scenario_count < 2
+        or scenario_count > 100
+        or len(plier_revenues) != scenario_count
+        or len(assembly_capacities) != scenario_count
+    ):
+        return TemplateSolveResult(False)
+
+    steel_cost = _number(steel_cost_match.group(1))
+    wrench_steel = _number(steel_use_match.group(1))
+    plier_steel = (
+        _number(steel_use_match.group(2)) if steel_use_match.group(2) else 1.0
+    )
+    shared_capacity = _number(shared_capacity_match.group(1))
+    wrench_assembly = _number(assembly_use_match.group(1))
+    plier_assembly = _number(assembly_use_match.group(2))
+    wrench_limit = _number(production_limits_match.group(1))
+    plier_limit = _number(production_limits_match.group(2))
+    try:
+        import numpy as np
+        from scipy.optimize import Bounds, LinearConstraint, milp
+    except ImportError as exc:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_two_stage_stochastic_production_lp",
+            status="solver_unavailable",
+            confidence=0.9,
+            notes=str(exc),
+        )
+
+    variable_count = 1 + 2 * scenario_count
+
+    def wrench(scenario: int) -> int:
+        return 1 + 2 * scenario
+
+    def plier(scenario: int) -> int:
+        return 2 + 2 * scenario
+
+    objective = np.zeros(variable_count)
+    objective[0] = steel_cost
+    probability = 1.0 / scenario_count
+    rows: list[Any] = []
+    lower: list[float] = []
+    upper: list[float] = []
+    for scenario in range(scenario_count):
+        objective[wrench(scenario)] = -probability * wrench_revenues[scenario]
+        objective[plier(scenario)] = -probability * plier_revenues[scenario]
+
+        row = np.zeros(variable_count)
+        row[wrench(scenario)] = wrench_steel
+        row[plier(scenario)] = plier_steel
+        row[0] = -1.0
+        rows.append(row)
+        lower.append(-math.inf)
+        upper.append(0.0)
+
+        row = np.zeros(variable_count)
+        row[wrench(scenario)] = 1.0
+        row[plier(scenario)] = 1.0
+        rows.append(row)
+        lower.append(-math.inf)
+        upper.append(shared_capacity)
+
+        row = np.zeros(variable_count)
+        row[wrench(scenario)] = wrench_assembly
+        row[plier(scenario)] = plier_assembly
+        rows.append(row)
+        lower.append(-math.inf)
+        upper.append(assembly_capacities[scenario])
+
+    lower_bounds = np.zeros(variable_count)
+    upper_bounds = np.full(variable_count, math.inf)
+    for scenario in range(scenario_count):
+        upper_bounds[wrench(scenario)] = wrench_limit
+        upper_bounds[plier(scenario)] = plier_limit
+    result = milp(
+        c=objective,
+        integrality=np.zeros(variable_count),
+        bounds=Bounds(lower_bounds, upper_bounds),
+        constraints=LinearConstraint(np.vstack(rows), np.array(lower), np.array(upper)),
+    )
+    if not result.success:
+        status = "infeasible" if result.status == 2 else "solver_failed"
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_two_stage_stochastic_production_lp",
+            status=status,
+            confidence=0.93,
+            notes=str(result.message),
+        )
+    plans = [
+        {
+            "scenario": scenario,
+            "wrenches": float(result.x[wrench(scenario)]),
+            "pliers": float(result.x[plier(scenario)]),
+            "assembly_capacity": assembly_capacities[scenario],
+        }
+        for scenario in range(scenario_count)
+    ]
+    variable_values = {"steel_purchase": float(result.x[0])}
+    for plan in plans:
+        scenario = int(plan["scenario"])
+        variable_values[f"wrenches_scenario_{scenario}"] = float(plan["wrenches"])
+        variable_values[f"pliers_scenario_{scenario}"] = float(plan["pliers"])
+    return TemplateSolveResult(
+        matched=True,
+        template_id="explicit_two_stage_stochastic_production_lp",
+        status="optimal",
+        objective_value=float(-result.fun),
+        variable_values=variable_values,
+        confidence=0.97,
+        notes="Solved an explicit finite two-stage stochastic production LP with SciPy HiGHS.",
+        artifact={
+            "scenario_probability": probability,
+            "steel_purchase": float(result.x[0]),
+            "plans": plans,
+        },
+    )
+
+
+def _solve_explicit_capacitated_vrp(text: str) -> TemplateSolveResult:
+    lowered = text.lower()
+    exact_visit = "visit each customer exactly once" in lowered
+    prize_collecting = (
+        "prize-collecting" in lowered
+        and "unvisited customer" in lowered
+        and "penalty" in lowered
+        and "at most once" in lowered
+    )
+    if not (
+        (
+            "capacitated vehicle routing" in lowered
+            or "capacitated prize-collecting vehicle routing" in lowered
+            or "capacitated vrp" in lowered
+        )
+        and "distance matrix" in lowered
+        and "customer demands" in lowered
+        and (exact_visit or prize_collecting)
+        and "depot" in lowered
+    ):
+        return TemplateSolveResult(False)
+
+    penalty_match = (
+        re.search(
+            rf"unvisited\s+customer\s+incurs\s+(?:a\s+)?penalty\s+of\s+({_NUMBER_TOKEN})",
+            text,
+            flags=re.IGNORECASE,
+        )
+        if prize_collecting
+        else None
+    )
+    if prize_collecting and not penalty_match:
+        return TemplateSolveResult(False)
+    drop_penalty = _number(penalty_match.group(1)) if penalty_match else None
+    template_id = (
+        "explicit_prize_collecting_cvrp"
+        if prize_collecting
+        else "explicit_capacitated_vrp"
+    )
+
+    demands_match = re.search(
+        r"customer\s+demands?[^\[]*\[([^\]]+)\]", text, flags=re.IGNORECASE
+    )
+    matrix_marker = re.search(
+        r"distance\s+matrix(?:\s+rows?[^:]*)?:", text, flags=re.IGNORECASE
+    )
+    vehicle_match = re.search(
+        rf"\bthere\s+(?:are|is)\s+({_NUMBER_TOKEN})\s+(?:identical\s+)?vehicles?\b",
+        text,
+        flags=re.IGNORECASE,
+    )
+    capacity = _number_after_patterns(
+        text,
+        [rf"\bcapacity\s+(?:of\s+)?({_NUMBER_TOKEN})"],
+    )
+    depot_match = re.search(r"\bdepot\s+([0-9]+)", text, flags=re.IGNORECASE)
+    if (
+        not demands_match
+        or not matrix_marker
+        or not vehicle_match
+        or capacity is None
+        or not depot_match
+    ):
+        return TemplateSolveResult(False)
+
+    try:
+        demands = [float(value) for value in json.loads(f"[{demands_match.group(1)}]")]
+        matrix_rows = [
+            [float(value) for value in json.loads(row)]
+            for row in re.findall(
+                r"\[\s*[0-9]+(?:\.\d+)?(?:\s*,\s*[0-9]+(?:\.\d+)?)+\s*\]",
+                text[matrix_marker.end() :],
+            )
+        ]
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return TemplateSolveResult(False)
+    vehicle_count = int(_number(vehicle_match.group(1)))
+    depot = int(depot_match.group(1))
+    node_count = len(demands)
+    if (
+        node_count < 3
+        or node_count > 25
+        or len(matrix_rows) != node_count
+        or any(len(row) != node_count for row in matrix_rows)
+        or depot < 0
+        or depot >= node_count
+        or demands[depot] != 0
+        or any(demand <= 0 for index, demand in enumerate(demands) if index != depot)
+        or any(demand > capacity for demand in demands)
+        or vehicle_count < 1
+        or vehicle_count > 8
+    ):
+        return TemplateSolveResult(False)
+
+    try:
+        import numpy as np
+        from scipy.optimize import Bounds, LinearConstraint, milp
+    except ImportError as exc:
+        return TemplateSolveResult(
+            matched=True,
+            template_id=template_id,
+            status="solver_unavailable",
+            confidence=0.9,
+            notes=str(exc),
+        )
+
+    customers = [node for node in range(node_count) if node != depot]
+    customer_count = len(customers)
+    state_count = 1 << customer_count
+    subset_demands = np.zeros(state_count)
+    route_dp = np.full((state_count, customer_count), math.inf)
+    predecessor = np.full((state_count, customer_count), -1, dtype=np.int16)
+    feasible_masks: list[int] = []
+    route_costs: list[float] = []
+    route_ends: list[int] = []
+
+    for mask in range(1, state_count):
+        least_bit = mask & -mask
+        least_index = least_bit.bit_length() - 1
+        previous_mask = mask ^ least_bit
+        subset_demands[mask] = (
+            subset_demands[previous_mask] + demands[customers[least_index]]
+        )
+        if subset_demands[mask] > capacity + 1e-9:
+            continue
+        for last_index in range(customer_count):
+            last_bit = 1 << last_index
+            if not mask & last_bit:
+                continue
+            prior_mask = mask ^ last_bit
+            last_node = customers[last_index]
+            if prior_mask == 0:
+                route_dp[mask, last_index] = matrix_rows[depot][last_node]
+                continue
+            best_cost = math.inf
+            best_predecessor = -1
+            for prior_index in range(customer_count):
+                if not prior_mask & (1 << prior_index):
+                    continue
+                candidate = (
+                    route_dp[prior_mask, prior_index]
+                    + matrix_rows[customers[prior_index]][last_node]
+                )
+                if candidate < best_cost:
+                    best_cost = candidate
+                    best_predecessor = prior_index
+            route_dp[mask, last_index] = best_cost
+            predecessor[mask, last_index] = best_predecessor
+        end_index = min(
+            (index for index in range(customer_count) if mask & (1 << index)),
+            key=lambda index: (
+                route_dp[mask, index] + matrix_rows[customers[index]][depot]
+            ),
+        )
+        route_cost = route_dp[mask, end_index] + matrix_rows[customers[end_index]][depot]
+        if math.isfinite(route_cost):
+            feasible_masks.append(mask)
+            route_costs.append(float(route_cost))
+            route_ends.append(end_index)
+
+    drop_column_count = customer_count if prize_collecting else 0
+    column_count = len(feasible_masks) + drop_column_count
+    cover_rows = np.zeros((customer_count + 1, column_count))
+    for column, mask in enumerate(feasible_masks):
+        for customer_index in range(customer_count):
+            if mask & (1 << customer_index):
+                cover_rows[customer_index, column] = 1.0
+        cover_rows[customer_count, column] = 1.0
+    if prize_collecting:
+        for customer_index in range(customer_count):
+            cover_rows[customer_index, len(feasible_masks) + customer_index] = 1.0
+    objective = np.array(
+        route_costs + ([float(drop_penalty)] * customer_count if prize_collecting else [])
+    )
+    result = milp(
+        c=objective,
+        integrality=np.ones(column_count),
+        bounds=Bounds(np.zeros(column_count), np.ones(column_count)),
+        constraints=LinearConstraint(
+            cover_rows,
+            np.array([1.0] * customer_count + [-math.inf]),
+            np.array([1.0] * customer_count + [float(vehicle_count)]),
+        ),
+        options={"time_limit": 60, "mip_rel_gap": 0.0},
+    )
+    if not result.success:
+        status = "infeasible" if result.status == 2 else "solver_failed"
+        return TemplateSolveResult(
+            matched=True,
+            template_id=template_id,
+            status=status,
+            confidence=0.9,
+            notes=str(result.message),
+            artifact={
+                "vehicle_count": vehicle_count,
+                "capacity": capacity,
+                "demands": demands,
+            },
+        )
+
+    routes: list[dict[str, Any]] = []
+    visited: set[int] = set()
+    selected_arcs: set[tuple[int, int]] = set()
+    selected_columns = [
+        column for column, value in enumerate(result.x) if value > 0.5
+    ]
+    route_columns = [
+        column for column in selected_columns if column < len(feasible_masks)
+    ]
+    dropped = {
+        customers[column - len(feasible_masks)]
+        for column in selected_columns
+        if column >= len(feasible_masks)
+    }
+    for column in route_columns:
+        mask = feasible_masks[column]
+        last_index = route_ends[column]
+        reversed_nodes: list[int] = []
+        remaining = mask
+        while remaining:
+            reversed_nodes.append(customers[last_index])
+            previous = int(predecessor[remaining, last_index])
+            remaining ^= 1 << last_index
+            last_index = previous
+        route = [depot, *reversed(reversed_nodes), depot]
+        selected_arcs.update(zip(route, route[1:]))
+        visited.update(route[1:-1])
+        route_load = sum(demands[node] for node in route if node != depot)
+        route_distance = sum(
+            matrix_rows[origin][destination]
+            for origin, destination in zip(route, route[1:])
+        )
+        routes.append(
+            {"nodes": route, "load": route_load, "distance": route_distance}
+        )
+    if (
+        visited & dropped
+        or visited | dropped != set(customers)
+        or (not prize_collecting and dropped)
+        or any(route["load"] > capacity for route in routes)
+    ):
+        return TemplateSolveResult(
+            matched=True,
+            template_id=template_id,
+            status="solver_failed",
+            confidence=0.9,
+            notes="Solver output failed deterministic route reconstruction checks.",
+        )
+
+    return TemplateSolveResult(
+        matched=True,
+        template_id=template_id,
+        status="optimal",
+        objective_value=float(result.fun),
+        variable_values={
+            f"arc_{origin}_{destination}": 1.0
+            for origin, destination in sorted(selected_arcs)
+        },
+        confidence=0.97,
+        notes=(
+            "Solved explicit capacitated routing data by exact capacity-feasible "
+            "route dynamic programming and a set-partitioning MILP in SciPy HiGHS."
+        ),
+        artifact={
+            "routes": routes,
+            "vehicle_count": vehicle_count,
+            "vehicles_used": len(routes),
+            "capacity": capacity,
+            "demands": demands,
+            "dropped_customers": sorted(dropped),
+            "drop_penalty": drop_penalty,
+            "feasible_route_count": len(feasible_masks),
+        },
+    )
+
+
+def _solve_explicit_transportation_matrix(text: str) -> TemplateSolveResult:
+    lowered = text.lower()
+    if not (
+        "transportation cost matrix" in lowered
+        and "warehouse" in lowered
+        and "demand" in lowered
+        and "minimize" in lowered
+    ):
+        return TemplateSolveResult(False)
+
+    matrix_match = re.search(
+        r"transportation\s+cost\s+matrix.*?rows\s*(\[[^\]]+\]).*?"
+        r"columns\s*(\[[^\]]+\]).*?is\s*(\[\[.*?\]\])",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    demand_match = re.search(
+        r"(?:bar\s+)?demands?\s+are\s*(\[[^\]]+\])",
+        text,
+        flags=re.IGNORECASE,
+    )
+    supply_match = re.search(
+        r"(?:warehouse\s+)?supplies\s+are\s+(.+?)(?:\.\s|$)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if not matrix_match or not demand_match or not supply_match:
+        return TemplateSolveResult(False)
+    source_labels = [
+        item.strip().strip("'\"") for item in matrix_match.group(1)[1:-1].split(",")
+    ]
+    destination_labels = [
+        item.strip().strip("'\"") for item in matrix_match.group(2)[1:-1].split(",")
+    ]
+    try:
+        costs = [
+            [float(value) for value in row]
+            for row in json.loads(matrix_match.group(3))
+        ]
+        demand = [float(value) for value in json.loads(demand_match.group(1))]
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return TemplateSolveResult(False)
+    supply_by_label = {
+        label: _number(value)
+        for label, value in re.findall(
+            rf"([A-Za-z][A-Za-z0-9_]*)\s*=\s*({_NUMBER_TOKEN})",
+            supply_match.group(1),
+            flags=re.IGNORECASE,
+        )
+    }
+    if any(label not in supply_by_label for label in source_labels):
+        return TemplateSolveResult(False)
+    supply = [supply_by_label[label] for label in source_labels]
+    if (
+        not costs
+        or len(costs) != len(source_labels)
+        or len(demand) != len(destination_labels)
+        or any(len(row) != len(demand) for row in costs)
+        or len(source_labels) * len(destination_labels) > 10_000
+    ):
+        return TemplateSolveResult(False)
+
+    try:
+        from scipy.optimize import linprog
+    except ImportError as exc:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_transportation_matrix",
+            status="solver_unavailable",
+            confidence=0.9,
+            notes=str(exc),
+        )
+
+    source_count = len(source_labels)
+    destination_count = len(destination_labels)
+    variable_count = source_count * destination_count
+    a_ub: list[list[float]] = []
+    b_ub: list[float] = []
+    for source in range(source_count):
+        row = [0.0] * variable_count
+        for destination in range(destination_count):
+            row[source * destination_count + destination] = 1.0
+        a_ub.append(row)
+        b_ub.append(supply[source])
+    a_eq: list[list[float]] = []
+    b_eq: list[float] = []
+    for destination in range(destination_count):
+        row = [0.0] * variable_count
+        for source in range(source_count):
+            row[source * destination_count + destination] = 1.0
+        a_eq.append(row)
+        b_eq.append(demand[destination])
+    result = linprog(
+        [value for row in costs for value in row],
+        A_ub=a_ub,
+        b_ub=b_ub,
+        A_eq=a_eq,
+        b_eq=b_eq,
+        bounds=[(0.0, None)] * variable_count,
+        method="highs",
+    )
+    if not result.success:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_transportation_matrix",
+            status="infeasible" if result.status == 2 else "solver_failed",
+            confidence=0.92,
+            notes=str(result.message),
+        )
+
+    shipments: list[dict[str, float | str]] = []
+    variable_values: dict[str, float] = {}
+    for source in range(source_count):
+        for destination in range(destination_count):
+            value = float(result.x[source * destination_count + destination])
+            variable_values[
+                f"ship_{source_labels[source]}_{destination_labels[destination]}"
+            ] = value
+            if value > 1e-8:
+                shipments.append(
+                    {
+                        "source": source_labels[source],
+                        "destination": destination_labels[destination],
+                        "quantity": value,
+                    }
+                )
+    return TemplateSolveResult(
+        matched=True,
+        template_id="explicit_transportation_matrix",
+        status="optimal",
+        objective_value=float(result.fun),
+        variable_values=variable_values,
+        confidence=0.97,
+        notes="Solved an explicit transportation matrix as a deterministic network LP.",
+        artifact={
+            "sources": source_labels,
+            "destinations": destination_labels,
+            "supply": supply,
+            "demand": demand,
+            "costs": costs,
+            "shipments": shipments,
+        },
+    )
+
+
+def _solve_explicit_economic_order_quantity(text: str) -> TemplateSolveResult:
+    lowered = text.lower()
+    if not (
+        ("economic order quantity" in lowered or "classical eoq" in lowered)
+        and "annual demand" in lowered
+        and "ordering cost" in lowered
+        and "holding cost" in lowered
+        and "no stockouts" in lowered
+    ) or "quantity discount" in lowered:
+        return TemplateSolveResult(False)
+
+    patterns = {
+        "demand": rf"annual\s+demand\s+is\s+({_NUMBER_TOKEN})",
+        "ordering": rf"ordering\s+cost\s+is\s+\$?\s*({_NUMBER_TOKEN})",
+        "days": rf"({_NUMBER_TOKEN})\s+working\s+days\s+per\s+year",
+        "lead": rf"lead\s+time\s+is\s+({_NUMBER_TOKEN})\s+working\s+days",
+    }
+    matches = {
+        key: re.search(pattern, text, flags=re.IGNORECASE)
+        for key, pattern in patterns.items()
+    }
+    holding_match = re.search(
+        rf"annual\s+holding\s+cost[^.;]{{0,160}}?(?:\bor\b|=|equals?)\s+\$?\s*({_NUMBER_TOKEN})\s+per\s+(?:unit|item)",
+        text,
+        flags=re.IGNORECASE,
+    ) or re.search(
+        rf"annual\s+holding\s+cost(?:\s+per\s+(?:unit|item))?\s+is\s+\$?\s*({_NUMBER_TOKEN})\s+per\s+(?:unit|item)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if any(match is None for match in matches.values()) or holding_match is None:
+        return TemplateSolveResult(False)
+    demand = _number(matches["demand"].group(1))
+    ordering_cost = _number(matches["ordering"].group(1))
+    holding_cost = _number(holding_match.group(1))
+    working_days = _number(matches["days"].group(1))
+    lead_time = _number(matches["lead"].group(1))
+    if min(demand, ordering_cost, holding_cost, working_days) <= 0 or lead_time < 0:
+        return TemplateSolveResult(False)
+
+    order_quantity = math.sqrt(2.0 * demand * ordering_cost / holding_cost)
+    annual_ordering = demand / order_quantity * ordering_cost
+    annual_holding = order_quantity / 2.0 * holding_cost
+    orders_per_year = demand / order_quantity
+    cycle_days = working_days / orders_per_year
+    reorder_point = demand / working_days * lead_time
+    return TemplateSolveResult(
+        matched=True,
+        template_id="explicit_economic_order_quantity",
+        status="optimal",
+        objective_value=annual_ordering + annual_holding,
+        variable_values={
+            "order_quantity": order_quantity,
+            "orders_per_year": orders_per_year,
+            "cycle_days": cycle_days,
+            "reorder_point": reorder_point,
+        },
+        confidence=0.99,
+        notes="Solved the classical EOQ model from its exact closed-form optimum.",
+        artifact={
+            "annual_demand": demand,
+            "ordering_cost": ordering_cost,
+            "holding_cost": holding_cost,
+            "annual_ordering_cost": annual_ordering,
+            "annual_holding_cost": annual_holding,
+            "working_days": working_days,
+            "lead_time": lead_time,
+        },
+    )
+
+
+def _solve_explicit_allowed_group_assignment(text: str) -> TemplateSolveResult:
+    lowered = text.lower()
+    if not (
+        "worker-by-task cost matrix" in lowered
+        and "allowed pair" in lowered
+        and "active worker" in lowered
+        and "minimize" in lowered
+    ):
+        return TemplateSolveResult(False)
+    matrix_match = re.search(
+        r"worker-by-task\s+cost\s+matrix\s+is\s+(\[\[.*?\]\])",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    group_matches = re.findall(
+        r"\bG[0-9]+\s*=\s*(\[\[.*?\]\])",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if not matrix_match or not group_matches:
+        return TemplateSolveResult(False)
+    try:
+        costs = [
+            [float(value) for value in row]
+            for row in json.loads(matrix_match.group(1))
+        ]
+        groups = [
+            [[int(worker) for worker in pair] for pair in json.loads(raw)]
+            for raw in group_matches
+        ]
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return TemplateSolveResult(False)
+    if (
+        not costs
+        or not costs[0]
+        or any(len(row) != len(costs[0]) for row in costs)
+        or any(not choices for choices in groups)
+        or math.prod(len(choices) for choices in groups) > 100_000
+    ):
+        return TemplateSolveResult(False)
+
+    try:
+        import numpy as np
+        from scipy.optimize import linear_sum_assignment
+    except ImportError as exc:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_allowed_group_assignment",
+            status="solver_unavailable",
+            confidence=0.9,
+            notes=str(exc),
+        )
+
+    task_count = len(costs[0])
+    best_value = math.inf
+    best_pairs: tuple[list[int], ...] | None = None
+    best_assignments: list[dict[str, float | int]] = []
+    for chosen_pairs in itertools.product(*groups):
+        active_workers = [worker for pair in chosen_pairs for worker in pair]
+        if len(active_workers) != task_count or len(set(active_workers)) != task_count:
+            continue
+        if any(worker < 0 or worker >= len(costs) for worker in active_workers):
+            continue
+        row_indices, task_indices = linear_sum_assignment(
+            np.array([costs[worker] for worker in active_workers], dtype=float)
+        )
+        value = float(
+            sum(
+                costs[active_workers[int(row)]][int(task)]
+                for row, task in zip(row_indices, task_indices)
+            )
+        )
+        if value < best_value - 1e-9:
+            best_value = value
+            best_pairs = chosen_pairs
+            best_assignments = [
+                {
+                    "worker": active_workers[int(row)],
+                    "task": int(task),
+                    "cost": costs[active_workers[int(row)]][int(task)],
+                }
+                for row, task in zip(row_indices, task_indices)
+            ]
+    if best_pairs is None:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_allowed_group_assignment",
+            status="infeasible",
+            confidence=0.95,
+            notes="No allowed active-worker combination can cover all tasks.",
+        )
+    return TemplateSolveResult(
+        matched=True,
+        template_id="explicit_allowed_group_assignment",
+        status="optimal",
+        objective_value=best_value,
+        variable_values={
+            f"worker_{item['worker']}_task_{item['task']}": 1.0
+            for item in best_assignments
+        },
+        confidence=0.98,
+        notes="Enumerated allowed worker groups and solved each induced assignment exactly.",
+        artifact={
+            "chosen_pairs": [list(pair) for pair in best_pairs],
+            "assignments": best_assignments,
+        },
+    )
+
+
+def _solve_explicit_maximum_coverage(text: str) -> TemplateSolveResult:
+    lowered = text.lower()
+    if not (
+        "cell tower" in lowered
+        and "coverage sets" in lowered
+        and "covered population" in lowered
+        and "budget" in lowered
+        and "maximize" in lowered
+    ):
+        return TemplateSolveResult(False)
+    cost_match = re.search(
+        r"site\s+costs[^\[]*(\[[^\]]+\])", text, flags=re.IGNORECASE
+    )
+    population_match = re.search(
+        r"populations?\s*(\[[^\]]+\])", text, flags=re.IGNORECASE
+    )
+    budget_match = re.search(
+        rf"budget\s+of\s+({_NUMBER_TOKEN})", text, flags=re.IGNORECASE
+    )
+    coverage_matches = re.findall(
+        r"site\s+([0-9]+)\s+covers\s*(\[[^\]]*\])",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if not cost_match or not population_match or not budget_match or not coverage_matches:
+        return TemplateSolveResult(False)
+    try:
+        costs = [float(value) for value in json.loads(cost_match.group(1))]
+        populations = [
+            float(value) for value in json.loads(population_match.group(1))
+        ]
+        coverage = {
+            int(site): [int(region) for region in json.loads(raw)]
+            for site, raw in coverage_matches
+        }
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return TemplateSolveResult(False)
+    budget = _number(budget_match.group(1))
+    if (
+        not costs
+        or not populations
+        or set(coverage) != set(range(len(costs)))
+        or any(
+            region < 0 or region >= len(populations)
+            for regions in coverage.values()
+            for region in regions
+        )
+    ):
+        return TemplateSolveResult(False)
+
+    try:
+        import numpy as np
+        from scipy.optimize import Bounds, LinearConstraint, milp
+    except ImportError as exc:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_maximum_coverage",
+            status="solver_unavailable",
+            confidence=0.9,
+            notes=str(exc),
+        )
+
+    site_count = len(costs)
+    region_count = len(populations)
+    variable_count = site_count + region_count
+    rows: list[Any] = []
+    lower: list[float] = []
+    upper: list[float] = []
+    budget_row = np.zeros(variable_count)
+    budget_row[:site_count] = costs
+    rows.append(budget_row)
+    lower.append(-math.inf)
+    upper.append(budget)
+    for region in range(region_count):
+        row = np.zeros(variable_count)
+        row[site_count + region] = 1.0
+        for site, regions in coverage.items():
+            if region in regions:
+                row[site] -= 1.0
+        rows.append(row)
+        lower.append(-math.inf)
+        upper.append(0.0)
+    result = milp(
+        c=np.array([0.0] * site_count + [-value for value in populations]),
+        integrality=np.ones(variable_count),
+        bounds=Bounds(np.zeros(variable_count), np.ones(variable_count)),
+        constraints=LinearConstraint(
+            np.vstack(rows), np.array(lower), np.array(upper)
+        ),
+    )
+    if not result.success:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_maximum_coverage",
+            status="solver_failed",
+            confidence=0.92,
+            notes=str(result.message),
+        )
+    selected = [site for site in range(site_count) if result.x[site] > 0.5]
+    covered = [
+        region for region in range(region_count) if result.x[site_count + region] > 0.5
+    ]
+    if any(not any(region in coverage[site] for site in selected) for region in covered):
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_maximum_coverage",
+            status="solver_failed",
+            confidence=0.95,
+            notes="Coverage solution failed deterministic source-feasibility checks.",
+        )
+    return TemplateSolveResult(
+        matched=True,
+        template_id="explicit_maximum_coverage",
+        status="optimal",
+        objective_value=float(-result.fun),
+        variable_values={
+            **{f"build_site_{site}": float(site in selected) for site in range(site_count)},
+            **{
+                f"cover_region_{region}": float(region in covered)
+                for region in range(region_count)
+            },
+        },
+        confidence=0.98,
+        notes="Solved explicit maximum coverage data as a deterministic binary MILP.",
+        artifact={
+            "selected_sites": selected,
+            "covered_regions": covered,
+            "selected_cost": sum(costs[site] for site in selected),
+            "budget": budget,
+        },
+    )
+
+
+def _solve_explicit_wedding_set_partition(text: str) -> TemplateSolveResult:
+    lowered = text.lower()
+    if not (
+        "wedding guests" in lowered
+        and "partition" in lowered
+        and "alphabet positions" in lowered
+        and "every guest" in lowered
+        and "minimize" in lowered
+    ):
+        return TemplateSolveResult(False)
+    guest_match = re.search(
+        r"wedding\s+guests\s*(\[[^\]]+\])", text, flags=re.IGNORECASE
+    )
+    table_match = re.search(
+        rf"at\s+most\s+({_NUMBER_TOKEN})\s+nonempty\s+tables",
+        text,
+        flags=re.IGNORECASE,
+    )
+    size_match = re.search(
+        rf"at\s+most\s+({_NUMBER_TOKEN})\s+guests\s+at\s+any\s+table",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if not guest_match or not table_match or not size_match:
+        return TemplateSolveResult(False)
+    guests = [item.strip().strip("'\"") for item in guest_match.group(1)[1:-1].split(",")]
+    max_tables = int(_number(table_match.group(1)))
+    max_table_size = int(_number(size_match.group(1)))
+    if (
+        not guests
+        or len(guests) > 18
+        or len(set(guests)) != len(guests)
+        or any(not re.fullmatch(r"[A-Za-z]", guest) for guest in guests)
+        or max_tables < 1
+        or max_table_size < 1
+    ):
+        return TemplateSolveResult(False)
+
+    from functools import lru_cache
+
+    candidates: list[tuple[int, float, tuple[str, ...]]] = []
+    by_guest: dict[int, list[tuple[int, float, tuple[str, ...]]]] = {
+        index: [] for index in range(len(guests))
+    }
+    for size in range(1, min(max_table_size, len(guests)) + 1):
+        for indices in itertools.combinations(range(len(guests)), size):
+            names = tuple(guests[index] for index in indices)
+            cost = float(abs(ord(names[0].upper()) - ord(names[-1].upper())))
+            mask = sum(1 << index for index in indices)
+            candidate = (mask, cost, names)
+            candidates.append(candidate)
+            for index in indices:
+                by_guest[index].append(candidate)
+    if len(candidates) > 50_000:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_wedding_set_partition",
+            status="solver_unavailable",
+            confidence=0.8,
+            notes="Explicit table enumeration exceeds the 50000-candidate limit.",
+        )
+    full_mask = (1 << len(guests)) - 1
+
+    @lru_cache(maxsize=None)
+    def optimize(mask: int, tables_left: int) -> tuple[float, tuple[tuple[str, ...], ...]]:
+        if mask == full_mask:
+            return 0.0, ()
+        if tables_left == 0 or (len(guests) - mask.bit_count()) > tables_left * max_table_size:
+            return math.inf, ()
+        first = next(index for index in range(len(guests)) if not mask & (1 << index))
+        best_value = math.inf
+        best_tables: tuple[tuple[str, ...], ...] = ()
+        for table_mask, table_cost, names in by_guest[first]:
+            if table_mask & mask:
+                continue
+            remainder, tables = optimize(mask | table_mask, tables_left - 1)
+            value = table_cost + remainder
+            if value < best_value - 1e-9:
+                best_value = value
+                best_tables = (names, *tables)
+        return best_value, best_tables
+
+    objective, selected_tables = optimize(0, max_tables)
+    if not math.isfinite(objective):
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_wedding_set_partition",
+            status="infeasible",
+            confidence=0.95,
+            notes="No table partition satisfies the stated table limits.",
+        )
+    return TemplateSolveResult(
+        matched=True,
+        template_id="explicit_wedding_set_partition",
+        status="optimal",
+        objective_value=objective,
+        variable_values={
+            f"table_{index + 1}_{'_'.join(names)}": 1.0
+            for index, names in enumerate(selected_tables)
+        },
+        confidence=0.98,
+        notes="Solved the explicit wedding set partition by exact subset dynamic programming.",
+        artifact={
+            "tables": [list(names) for names in selected_tables],
+            "candidate_table_count": len(candidates),
+            "max_tables": max_tables,
+            "max_table_size": max_table_size,
+        },
+    )
+
+
+def _solve_explicit_vrptw(text: str) -> TemplateSolveResult:
+    lowered = text.lower()
+    if not (
+        "vehicle routing problem with time windows" in lowered
+        and "travel-time matrix" in lowered
+        and "may wait" in lowered
+        and "each customer" in lowered
+        and "minimize total travel time" in lowered
+    ):
+        return TemplateSolveResult(False)
+    matrix_section = re.search(
+        r"travel-time\s+matrix\s+rows[^:]*:\s*(.*)$",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    windows_match = re.search(
+        r"time\s+windows[^.]*?are\s*(\[(?:\s*\([^\)]+\)\s*,?)+\])",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    vehicle_match = re.search(
+        rf"({_NUMBER_TOKEN})\s+identical\s+vehicles", text, flags=re.IGNORECASE
+    )
+    deadline_match = re.search(
+        rf"return\s+to\s+depot\s+by\s+time\s+({_NUMBER_TOKEN})",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if not matrix_section or not windows_match or not vehicle_match or not deadline_match:
+        return TemplateSolveResult(False)
+    try:
+        import ast
+
+        matrix = [
+            [float(value) for value in json.loads(raw)]
+            for raw in re.findall(r"\[[0-9.,\s]+\]", matrix_section.group(1))
+        ]
+        windows = [
+            (float(start), float(end))
+            for start, end in ast.literal_eval(windows_match.group(1))
+        ]
+    except (SyntaxError, ValueError, TypeError, json.JSONDecodeError):
+        return TemplateSolveResult(False)
+    vehicle_count = int(_number(vehicle_match.group(1)))
+    deadline = _number(deadline_match.group(1))
+    node_count = len(matrix)
+    customer_count = node_count - 1
+    if (
+        customer_count < 1
+        or customer_count > 18
+        or len(windows) != node_count
+        or any(len(row) != node_count for row in matrix)
+        or vehicle_count < 1
+        or deadline <= 0
+    ):
+        return TemplateSolveResult(False)
+
+    labels_by_size: list[
+        dict[tuple[int, int], list[tuple[float, float, tuple[int, ...]]]]
+    ] = [{} for _ in range(customer_count + 1)]
+    for customer in range(1, node_count):
+        arrival = max(matrix[0][customer], windows[customer][0])
+        if arrival <= windows[customer][1] + 1e-9:
+            labels_by_size[1][(1 << (customer - 1), customer)] = [
+                (arrival, matrix[0][customer], (customer,))
+            ]
+
+    label_count = sum(len(values) for values in labels_by_size[1].values())
+    for size in range(1, customer_count):
+        for (mask, last), labels in list(labels_by_size[size].items()):
+            for arrival, travel_cost, path in labels:
+                for customer in range(1, node_count):
+                    bit = 1 << (customer - 1)
+                    if mask & bit:
+                        continue
+                    next_arrival = max(
+                        arrival + matrix[last][customer], windows[customer][0]
+                    )
+                    if next_arrival > windows[customer][1] + 1e-9:
+                        continue
+                    key = (mask | bit, customer)
+                    bucket = labels_by_size[size + 1].setdefault(key, [])
+                    next_cost = travel_cost + matrix[last][customer]
+                    if any(
+                        old_arrival <= next_arrival + 1e-9
+                        and old_cost <= next_cost + 1e-9
+                        for old_arrival, old_cost, _old_path in bucket
+                    ):
+                        continue
+                    bucket[:] = [
+                        item
+                        for item in bucket
+                        if not (
+                            next_arrival <= item[0] + 1e-9
+                            and next_cost <= item[1] + 1e-9
+                        )
+                    ]
+                    bucket.append((next_arrival, next_cost, (*path, customer)))
+                    label_count += 1
+                    if label_count > 500_000:
+                        return TemplateSolveResult(
+                            matched=True,
+                            template_id="explicit_vrptw",
+                            status="solver_unavailable",
+                            confidence=0.8,
+                            notes="VRPTW label search exceeds the 500000-label limit.",
+                        )
+
+    route_cost: dict[int, float] = {}
+    route_path: dict[int, tuple[int, ...]] = {}
+    for level in labels_by_size[1:]:
+        for (mask, last), labels in level.items():
+            for arrival, travel_cost, path in labels:
+                if arrival + matrix[last][0] > deadline + 1e-9:
+                    continue
+                value = travel_cost + matrix[last][0]
+                if value < route_cost.get(mask, math.inf) - 1e-9:
+                    route_cost[mask] = value
+                    route_path[mask] = path
+    if not route_cost:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_vrptw",
+            status="infeasible",
+            confidence=0.95,
+            notes="No customer can be served within the stated time windows.",
+        )
+
+    from functools import lru_cache
+
+    routes_by_customer: dict[int, list[int]] = {
+        customer: [] for customer in range(customer_count)
+    }
+    for mask in route_cost:
+        for customer in range(customer_count):
+            if mask & (1 << customer):
+                routes_by_customer[customer].append(mask)
+    full_mask = (1 << customer_count) - 1
+
+    @lru_cache(maxsize=None)
+    def cover(remaining: int, vehicles_left: int) -> tuple[float, tuple[int, ...]]:
+        if remaining == 0:
+            return 0.0, ()
+        if vehicles_left == 0:
+            return math.inf, ()
+        first = (remaining & -remaining).bit_length() - 1
+        best_value = math.inf
+        best_routes: tuple[int, ...] = ()
+        for mask in routes_by_customer[first]:
+            if mask & remaining != mask:
+                continue
+            remainder, routes = cover(remaining ^ mask, vehicles_left - 1)
+            value = route_cost[mask] + remainder
+            if value < best_value - 1e-9:
+                best_value = value
+                best_routes = (mask, *routes)
+        return best_value, best_routes
+
+    objective, selected_masks = cover(full_mask, vehicle_count)
+    if not math.isfinite(objective):
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_vrptw",
+            status="infeasible",
+            confidence=0.95,
+            notes="The customers cannot be partitioned across the available vehicles.",
+        )
+
+    routes: list[dict[str, Any]] = []
+    variable_values: dict[str, float] = {}
+    for vehicle, mask in enumerate(selected_masks):
+        path = route_path[mask]
+        arrival = 0.0
+        last = 0
+        stops: list[dict[str, float | int]] = [{"node": 0, "arrival": 0.0}]
+        for customer in path:
+            arrival = max(arrival + matrix[last][customer], windows[customer][0])
+            variable_values[f"vehicle_{vehicle}_arc_{last}_{customer}"] = 1.0
+            stops.append({"node": customer, "arrival": arrival})
+            last = customer
+        variable_values[f"vehicle_{vehicle}_arc_{last}_0"] = 1.0
+        end_time = arrival + matrix[last][0]
+        stops.append({"node": 0, "arrival": end_time})
+        routes.append(
+            {
+                "vehicle": vehicle,
+                "nodes": [0, *path, 0],
+                "stops": stops,
+                "travel_time": route_cost[mask],
+                "end_time": end_time,
+            }
+        )
+    return TemplateSolveResult(
+        matched=True,
+        template_id="explicit_vrptw",
+        status="optimal",
+        objective_value=objective,
+        variable_values=variable_values,
+        confidence=0.98,
+        notes="Solved explicit VRPTW data by exact nondominated route labels and route partitioning.",
+        artifact={
+            "routes": routes,
+            "vehicle_count": vehicle_count,
+            "deadline": deadline,
+            "feasible_route_count": len(route_cost),
+            "label_count": label_count,
+        },
+    )
+
+
+def _solve_explicit_min_cost_flow(text: str) -> TemplateSolveResult:
+    lowered = text.lower()
+    if not (
+        ("minimum-cost" in lowered or "minimum cost" in lowered or "min-cost" in lowered)
+        and "flow" in lowered
+        and "suppl" in lowered
+        and "arc" in lowered
+    ):
+        return TemplateSolveResult(False)
+
+    number = r"[+-]?[0-9][0-9,]*(?:\.[0-9]+)?"
+    arc_rows = re.findall(
+        rf"\(\s*([0-9]+)\s*,\s*([0-9]+)\s*,\s*({number})\s*,\s*({number})\s*\)",
+        text,
+    )
+    supply_match = re.search(
+        r"(?:node\s+)?suppl(?:y|ies)[^\[]*\[([^\]]+)\]",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if not arc_rows or not supply_match:
+        return TemplateSolveResult(False)
+
+    supplies = [_number(value) for value in re.findall(number, supply_match.group(1))]
+    arcs = [
+        (int(tail), int(head), _number(capacity), _number(cost))
+        for tail, head, capacity, cost in arc_rows
+    ]
+    if not supplies or any(
+        tail >= len(supplies) or head >= len(supplies) or capacity < 0
+        for tail, head, capacity, _cost in arcs
+    ):
+        return TemplateSolveResult(False)
+    if not math.isclose(sum(supplies), 0.0, abs_tol=1e-8):
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_min_cost_flow",
+            status="infeasible",
+            confidence=0.95,
+            notes="Node supplies and demands do not balance.",
+            artifact={"arcs": arcs, "supplies": supplies},
+        )
+
+    try:
+        import numpy as np
+        from scipy.optimize import linprog
+    except ImportError as exc:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_min_cost_flow",
+            status="solver_unavailable",
+            confidence=0.9,
+            notes=str(exc),
+            artifact={"arcs": arcs, "supplies": supplies},
+        )
+
+    balance = np.zeros((len(supplies), len(arcs)))
+    for arc_index, (tail, head, _capacity, _cost) in enumerate(arcs):
+        balance[tail, arc_index] += 1.0
+        balance[head, arc_index] -= 1.0
+    result = linprog(
+        [cost for _tail, _head, _capacity, cost in arcs],
+        A_eq=balance,
+        b_eq=supplies,
+        bounds=[(0.0, capacity) for _tail, _head, capacity, _cost in arcs],
+        method="highs",
+    )
+    if not result.success:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_min_cost_flow",
+            status="infeasible",
+            confidence=0.92,
+            notes=str(result.message),
+            artifact={"arcs": arcs, "supplies": supplies},
+        )
+
+    variable_values: dict[str, float] = {}
+    positive_flows: list[dict[str, float | int]] = []
+    for arc_index, ((tail, head, capacity, cost), raw_value) in enumerate(
+        zip(arcs, result.x)
+    ):
+        value = float(raw_value)
+        if not math.isclose(value, round(value), abs_tol=1e-7):
+            return TemplateSolveResult(
+                matched=True,
+                template_id="explicit_min_cost_flow",
+                status="solver_failed",
+                confidence=0.9,
+                notes="Network LP returned a nonintegral flow for integral data.",
+                artifact={"arcs": arcs, "supplies": supplies},
+            )
+        value = float(round(value))
+        variable_values[f"flow_{tail}_{head}_arc_{arc_index + 1}"] = value
+        if value > 0:
+            positive_flows.append(
+                {
+                    "tail": tail,
+                    "head": head,
+                    "flow": value,
+                    "capacity": capacity,
+                    "unit_cost": cost,
+                }
+            )
+    return TemplateSolveResult(
+        matched=True,
+        template_id="explicit_min_cost_flow",
+        status="optimal",
+        objective_value=float(result.fun),
+        variable_values=variable_values,
+        confidence=0.96,
+        notes="Solved explicit capacitated minimum-cost flow by a deterministic network LP.",
+        artifact={
+            "arcs": arcs,
+            "supplies": supplies,
+            "positive_flows": positive_flows,
+        },
+    )
+
+
+def _solve_explicit_job_shop(text: str) -> TemplateSolveResult:
+    lowered = text.lower()
+    if not (
+        ("job-shop" in lowered or "job shop" in lowered)
+        and "machine" in lowered
+        and "makespan" in lowered
+    ):
+        return TemplateSolveResult(False)
+
+    jobs: dict[int, list[tuple[int, float]]] = {}
+    for match in re.finditer(
+        r"Job\s+([0-9]+)\s*=\s*\[(.*?)\](?=\s*(?:;|\.|$))",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    ):
+        tasks = [
+            (int(machine), _number(duration))
+            for machine, duration in re.findall(
+                r"\(\s*([0-9]+)\s*,\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*\)",
+                match.group(2),
+            )
+        ]
+        if tasks:
+            jobs[int(match.group(1))] = tasks
+    if not jobs:
+        return TemplateSolveResult(False)
+
+    operations = [
+        (job_id, task_index)
+        for job_id, tasks in sorted(jobs.items())
+        for task_index in range(len(tasks))
+    ]
+    if len(operations) > 14:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_job_shop",
+            status="solver_unavailable",
+            confidence=0.8,
+            notes="Explicit job-shop enumeration is limited to 14 operations.",
+            artifact={"jobs": jobs},
+        )
+
+    machine_operations: dict[int, list[tuple[int, int]]] = {}
+    durations: dict[tuple[int, int], float] = {}
+    for job_id, tasks in jobs.items():
+        for task_index, (machine, duration) in enumerate(tasks):
+            operation = (job_id, task_index)
+            machine_operations.setdefault(machine, []).append(operation)
+            durations[operation] = duration
+    search_size = math.prod(
+        math.factorial(len(machine_tasks))
+        for machine_tasks in machine_operations.values()
+    )
+    if search_size > 250_000:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_job_shop",
+            status="solver_unavailable",
+            confidence=0.8,
+            notes=f"Machine-order search has {search_size} combinations; limit is 250000.",
+            artifact={"jobs": jobs, "search_size": search_size},
+        )
+
+    machine_ids = sorted(machine_operations)
+    order_spaces = [
+        list(itertools.permutations(machine_operations[machine]))
+        for machine in machine_ids
+    ]
+    best_makespan: float | None = None
+    best_starts: dict[tuple[int, int], float] = {}
+    best_orders: dict[int, tuple[tuple[int, int], ...]] = {}
+    for orders in itertools.product(*order_spaces):
+        successors = {operation: [] for operation in operations}
+        indegree = {operation: 0 for operation in operations}
+
+        def add_edge(left: tuple[int, int], right: tuple[int, int]) -> None:
+            successors[left].append(right)
+            indegree[right] += 1
+
+        for job_id, tasks in jobs.items():
+            for task_index in range(len(tasks) - 1):
+                add_edge((job_id, task_index), (job_id, task_index + 1))
+        for order in orders:
+            for left, right in zip(order, order[1:]):
+                add_edge(left, right)
+
+        starts = {operation: 0.0 for operation in operations}
+        ready = sorted(operation for operation in operations if indegree[operation] == 0)
+        visited = 0
+        while ready:
+            operation = ready.pop(0)
+            visited += 1
+            finish = starts[operation] + durations[operation]
+            for successor in successors[operation]:
+                starts[successor] = max(starts[successor], finish)
+                indegree[successor] -= 1
+                if indegree[successor] == 0:
+                    ready.append(successor)
+                    ready.sort()
+        if visited != len(operations):
+            continue
+        makespan = max(starts[operation] + durations[operation] for operation in operations)
+        if best_makespan is None or makespan < best_makespan - 1e-9:
+            best_makespan = makespan
+            best_starts = starts
+            best_orders = dict(zip(machine_ids, orders))
+
+    if best_makespan is None:
+        return TemplateSolveResult(
+            matched=True,
+            template_id="explicit_job_shop",
+            status="infeasible",
+            confidence=0.9,
+            notes="No acyclic machine ordering satisfies all job precedences.",
+            artifact={"jobs": jobs, "search_size": search_size},
+        )
+
+    variable_values: dict[str, float] = {}
+    schedule: list[dict[str, float | int]] = []
+    for job_id, task_index in operations:
+        start = best_starts[(job_id, task_index)]
+        machine, duration = jobs[job_id][task_index]
+        end = start + duration
+        variable_values[f"start_job_{job_id}_task_{task_index}"] = start
+        variable_values[f"end_job_{job_id}_task_{task_index}"] = end
+        schedule.append(
+            {
+                "job": job_id,
+                "task": task_index,
+                "machine": machine,
+                "start": start,
+                "end": end,
+            }
+        )
+    return TemplateSolveResult(
+        matched=True,
+        template_id="explicit_job_shop",
+        status="optimal",
+        objective_value=float(best_makespan),
+        variable_values=variable_values,
+        confidence=0.95,
+        notes="Solved small explicit job-shop instance by exact machine-order enumeration.",
+        artifact={
+            "jobs": jobs,
+            "schedule": schedule,
+            "machine_orders": {
+                str(machine): [list(operation) for operation in order]
+                for machine, order in best_orders.items()
+            },
+            "search_size": search_size,
+        },
+    )
+
+
 def solve_with_template(problem_text: str) -> TemplateSolveResult:
     """Try conservative deterministic OR templates in priority order."""
     for solver in (
+        _solve_explicit_transportation_matrix,
+        _solve_explicit_economic_order_quantity,
+        _solve_explicit_diet_matrix,
+        _solve_explicit_uncapacitated_facility_location,
+        _solve_explicit_capacitated_plant_location,
+        _solve_explicit_bipartite_multicommodity_flow,
+        _solve_explicit_all_units_quantity_discount,
+        _solve_explicit_tsp_matrix,
+        _solve_explicit_three_variable_conic_qcp,
+        _solve_explicit_allowed_group_assignment,
+        _solve_explicit_maximum_coverage,
+        _solve_explicit_wedding_set_partition,
+        _solve_explicit_vrptw,
+        _solve_explicit_algebraic_linear_program,
+        _solve_explicit_matrix_assignment,
+        _solve_explicit_zero_one_knapsack,
+        _solve_explicit_multiple_knapsack,
+        _solve_explicit_bin_packing,
+        _solve_explicit_preference_shift_scheduling,
+        _solve_explicit_two_stage_stochastic_production,
+        _solve_explicit_capacitated_vrp,
         _solve_training_asset_count,
         _solve_assignment_table,
         _solve_preference_assignment_goal_programming,
+        _solve_explicit_min_cost_flow,
         _solve_max_flow_network,
         _solve_robust_resource_capacity_lp,
         _solve_security_maximin_revenue,
+        _solve_explicit_job_shop,
         _solve_permutation_flow_shop_scheduling,
         _solve_tsp_routing,
         _solve_vrp_hard_time_windows_milp,

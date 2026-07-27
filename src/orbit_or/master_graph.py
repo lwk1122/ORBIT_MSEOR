@@ -903,6 +903,50 @@ def route_after_open_next_subtopic(state: TopicState) -> str:
     return "run_subtopic"
 
 
+def _solver_backed_topic_conclusion(topic_id: int) -> str:
+    report = api.get_mse_provenance_report(topic_id)
+    claims = report.get("solver_claims") or []
+    if not claims:
+        return ""
+    problems = report.get("problems") or []
+    for problem in problems:
+        solver_runs = api.get_solver_runs(int(problem["id"]))
+        for run in solver_runs:
+            if run.get("status") != "optimal":
+                continue
+            variables = {}
+            try:
+                variables = json.loads(run.get("variable_values_json") or "{}")
+            except (TypeError, json.JSONDecodeError):
+                variables = {}
+            variable_text = ", ".join(
+                f"{name}={float(value):.6g}"
+                if isinstance(value, (int, float))
+                else f"{name}={value}"
+                for name, value in sorted(variables.items())
+            )
+            objective = run.get("objective_value")
+            objective_text = (
+                f"{float(objective):.6g}"
+                if isinstance(objective, (int, float))
+                else str(objective)
+            )
+            claim = claims[0]
+            boundary = claim.get("falsification_criteria") or (
+                "Re-solving the same artifact with a compatible independent "
+                "solver should return the same feasibility status and objective."
+            )
+            return (
+                "Solver-backed ORBIT conclusion: "
+                f"solver run {run.get('id')} using {run.get('solver_backend')} "
+                f"returned status optimal with objective value {objective_text}"
+                f"{'; variables: ' + variable_text if variable_text else ''}. "
+                f"Evidence: {claim.get('inference_logic') or claim.get('text')}. "
+                f"Validity boundary: {boundary}"
+            )[:MAX_CONTENT_LEN]
+    return ""
+
+
 async def node_topic_conclusion(state: TopicState) -> TopicState:
     logger.info("[skynet] Generating final topic conclusion...")
     topic = api.get_topic(state["topic_id"])
@@ -910,46 +954,48 @@ async def node_topic_conclusion(state: TopicState) -> TopicState:
     if not topic:
         return {"topic_complete": True, "next_action": "close_topic"}
 
-    ctx = f"Topic: {topic['summary']}\nDetail: {topic['detail']}\n\n"
-    for st in subtopics:
-        conclusion = st.get("conclusion") or "(No conclusion recorded)"
-        ctx += f"Subtopic: {st['summary']}\nConclusion:\n{conclusion}\n\n"
-
-    system_prompt = (
-        "You are Skynet. Synthesize the conclusions of all subtopics into a single, "
-        "comprehensive, final conclusion for the entire topic. Address the original topic details. "
-        "All JSON string values must be written in English only. "
-        "Output strictly JSON using this schema: "
-        '{"action":"conclude_topic","content":"your comprehensive final conclusion"}'
-    )
-    data = await ask_control_model(
-        system_prompt,
-        ctx,
-        SKYNET,
-        topic_id=state["topic_id"],
-    )
-    if isinstance(data, dict) and data.get("error"):
-        logger.warning(
-            "[skynet] Topic conclusion LLM call failed: %s; using fallback",
-            data["error"],
-        )
-    conclusion_text = data.get("content") if isinstance(data, dict) else None
-    if (
-        not conclusion_text
-        or not isinstance(conclusion_text, str)
-        or not conclusion_text.strip()
-    ):
-        # Fallback: synthesize from subtopic conclusions deterministically
-        parts = []
+    conclusion_text = _solver_backed_topic_conclusion(state["topic_id"])
+    if not conclusion_text:
+        ctx = f"Topic: {topic['summary']}\nDetail: {topic['detail']}\n\n"
         for st in subtopics:
-            c = st.get("conclusion")
-            if c and isinstance(c, str) and c.strip():
-                parts.append(f"- {st['summary']}: {c.strip()}")
-        conclusion_text = f"Topic '{topic['summary']}' concluded.\n" + (
-            "\n".join(parts) if parts else "No subtopic conclusions were recorded."
+            conclusion = st.get("conclusion") or "(No conclusion recorded)"
+            ctx += f"Subtopic: {st['summary']}\nConclusion:\n{conclusion}\n\n"
+
+        system_prompt = (
+            "You are Skynet. Synthesize the conclusions of all subtopics into a single, "
+            "comprehensive, final conclusion for the entire topic. Address the original topic details. "
+            "All JSON string values must be written in English only. "
+            "Output strictly JSON using this schema: "
+            '{"action":"conclude_topic","content":"your comprehensive final conclusion"}'
         )
-    else:
-        conclusion_text = conclusion_text.strip()
+        data = await ask_control_model(
+            system_prompt,
+            ctx,
+            SKYNET,
+            topic_id=state["topic_id"],
+        )
+        if isinstance(data, dict) and data.get("error"):
+            logger.warning(
+                "[skynet] Topic conclusion LLM call failed: %s; using fallback",
+                data["error"],
+            )
+        conclusion_text = data.get("content") if isinstance(data, dict) else None
+        if (
+            not conclusion_text
+            or not isinstance(conclusion_text, str)
+            or not conclusion_text.strip()
+        ):
+            # Fallback: synthesize from subtopic conclusions deterministically
+            parts = []
+            for st in subtopics:
+                c = st.get("conclusion")
+                if c and isinstance(c, str) and c.strip():
+                    parts.append(f"- {st['summary']}: {c.strip()}")
+            conclusion_text = f"Topic '{topic['summary']}' concluded.\n" + (
+                "\n".join(parts) if parts else "No subtopic conclusions were recorded."
+            )
+        else:
+            conclusion_text = conclusion_text.strip()
 
     conclusion_text = conclusion_text[:MAX_CONTENT_LEN]
 

@@ -20,7 +20,7 @@ def _init_client():
 
     token = os.getenv("POSTHOG_PROJECT_TOKEN")
     if not token:
-        logger.warning(
+        logger.debug(
             "[PostHog] POSTHOG_PROJECT_TOKEN not set; analytics disabled."
         )
         return None

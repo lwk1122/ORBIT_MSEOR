@@ -11,6 +11,8 @@ from typing import Any, Dict, Iterable, List, Optional
 logger = logging.getLogger(__name__)
 
 MAX_CONTENT_LEN = 32000
+MAX_SOLVE_CONTENT_LEN = 1_000_000
+MAX_MODEL_CONTENT_LEN = 2_000_000
 MAX_SUMMARY_LEN = 500
 MAX_CHUNK_TEXT_LEN = 20000
 
@@ -106,6 +108,19 @@ _VALID_TABLES = frozenset(
         "SolverRun",
         "ModelDiagnostic",
         "ModelingExperience",
+        "SolveRun",
+        "SolveEvent",
+        "DataAsset",
+        "DataField",
+        "ParameterBinding",
+        "DerivedParameter",
+        "ModelRequirement",
+        "ModelDiff",
+        "AcceptanceTest",
+        "AcceptanceTestRun",
+        "ModelRevision",
+        "IndependentCheck",
+        "RepairAttempt",
     }
 )
 _VALID_COLUMN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -1079,6 +1094,10 @@ def init_db():
                 topic_id INTEGER,
                 family TEXT NOT NULL,
                 structure_key TEXT NOT NULL,
+                experience_type TEXT NOT NULL DEFAULT 'structural_pattern',
+                component_type TEXT,
+                failure_signature TEXT,
+                solver_diagnostic TEXT,
                 content TEXT NOT NULL,
                 applies_when_json TEXT,
                 rejects_when_json TEXT,
@@ -1090,6 +1109,251 @@ def init_db():
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY(topic_id) REFERENCES Topic(id)
+            );
+
+            CREATE TABLE IF NOT EXISTS SolveRun (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                topic_id INTEGER NOT NULL,
+                subtopic_id INTEGER,
+                status TEXT NOT NULL DEFAULT 'running',
+                stage TEXT NOT NULL DEFAULT 'created',
+                progress_percent INTEGER NOT NULL DEFAULT 0,
+                execution_mode TEXT,
+                terminal_reason TEXT,
+                input_hash TEXT NOT NULL,
+                manifest_json TEXT NOT NULL,
+                manifest_hash TEXT NOT NULL,
+                result_json TEXT,
+                started_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                completed_at DATETIME,
+                FOREIGN KEY(topic_id) REFERENCES Topic(id),
+                FOREIGN KEY(subtopic_id) REFERENCES Subtopic(id)
+            );
+
+            CREATE TABLE IF NOT EXISTS SolveEvent (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                solve_run_id INTEGER NOT NULL,
+                topic_id INTEGER NOT NULL,
+                event_type TEXT NOT NULL,
+                stage TEXT NOT NULL,
+                status TEXT NOT NULL,
+                progress_percent INTEGER NOT NULL,
+                message TEXT,
+                metadata_json TEXT,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(solve_run_id) REFERENCES SolveRun(id),
+                FOREIGN KEY(topic_id) REFERENCES Topic(id)
+            );
+
+            CREATE TABLE IF NOT EXISTS DataAsset (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                topic_id INTEGER NOT NULL,
+                problem_id INTEGER,
+                source_name TEXT NOT NULL,
+                media_type TEXT NOT NULL,
+                source_hash TEXT NOT NULL,
+                byte_size INTEGER NOT NULL,
+                storage_path TEXT,
+                sheet_name TEXT,
+                row_count INTEGER NOT NULL DEFAULT 0,
+                column_count INTEGER NOT NULL DEFAULT 0,
+                schema_json TEXT NOT NULL DEFAULT '{}',
+                preview_json TEXT NOT NULL DEFAULT '[]',
+                status TEXT NOT NULL DEFAULT 'valid',
+                error TEXT,
+                metadata_json TEXT,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(topic_id, source_hash),
+                FOREIGN KEY(topic_id) REFERENCES Topic(id),
+                FOREIGN KEY(problem_id) REFERENCES OptimizationProblem(id)
+            );
+
+            CREATE TABLE IF NOT EXISTS DataField (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                asset_id INTEGER NOT NULL,
+                field_name TEXT NOT NULL,
+                normalized_name TEXT NOT NULL,
+                field_type TEXT NOT NULL,
+                unit TEXT,
+                ordinal INTEGER NOT NULL,
+                nullable INTEGER NOT NULL DEFAULT 0,
+                semantic_role TEXT,
+                metadata_json TEXT,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(asset_id, normalized_name),
+                FOREIGN KEY(asset_id) REFERENCES DataAsset(id)
+            );
+
+            CREATE TABLE IF NOT EXISTS ParameterBinding (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                problem_id INTEGER NOT NULL,
+                topic_id INTEGER NOT NULL,
+                model_ir_id INTEGER,
+                asset_id INTEGER NOT NULL,
+                parameter_name TEXT NOT NULL,
+                binding_type TEXT NOT NULL,
+                key_fields_json TEXT,
+                value_field TEXT,
+                expression TEXT,
+                unit TEXT,
+                status TEXT NOT NULL DEFAULT 'candidate',
+                materialized_json TEXT,
+                validation_json TEXT,
+                source_refs_json TEXT,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(problem_id) REFERENCES OptimizationProblem(id),
+                FOREIGN KEY(topic_id) REFERENCES Topic(id),
+                FOREIGN KEY(model_ir_id) REFERENCES OptimizationModelIR(id),
+                FOREIGN KEY(asset_id) REFERENCES DataAsset(id)
+            );
+
+            CREATE TABLE IF NOT EXISTS DerivedParameter (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                problem_id INTEGER NOT NULL,
+                topic_id INTEGER NOT NULL,
+                asset_id INTEGER NOT NULL,
+                parameter_name TEXT NOT NULL,
+                expression TEXT NOT NULL,
+                dependencies_json TEXT NOT NULL DEFAULT '[]',
+                key_fields_json TEXT,
+                unit TEXT,
+                status TEXT NOT NULL DEFAULT 'candidate',
+                materialized_json TEXT,
+                validation_json TEXT,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(problem_id) REFERENCES OptimizationProblem(id),
+                FOREIGN KEY(topic_id) REFERENCES Topic(id),
+                FOREIGN KEY(asset_id) REFERENCES DataAsset(id)
+            );
+
+            CREATE TABLE IF NOT EXISTS ModelRequirement (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                problem_id INTEGER NOT NULL,
+                topic_id INTEGER NOT NULL,
+                requirement_key TEXT NOT NULL,
+                requirement_type TEXT NOT NULL,
+                natural_text TEXT NOT NULL,
+                expected_json TEXT NOT NULL DEFAULT '{}',
+                source_refs_json TEXT,
+                confidence REAL NOT NULL DEFAULT 0.5,
+                status TEXT NOT NULL DEFAULT 'active',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(problem_id, requirement_key),
+                FOREIGN KEY(problem_id) REFERENCES OptimizationProblem(id),
+                FOREIGN KEY(topic_id) REFERENCES Topic(id)
+            );
+
+            CREATE TABLE IF NOT EXISTS ModelDiff (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                problem_id INTEGER NOT NULL,
+                topic_id INTEGER NOT NULL,
+                model_ir_id INTEGER,
+                requirement_id INTEGER,
+                component_key TEXT,
+                match_status TEXT NOT NULL,
+                severity TEXT NOT NULL DEFAULT 'warning',
+                differences_json TEXT NOT NULL DEFAULT '{}',
+                source_refs_json TEXT,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(problem_id) REFERENCES OptimizationProblem(id),
+                FOREIGN KEY(topic_id) REFERENCES Topic(id),
+                FOREIGN KEY(model_ir_id) REFERENCES OptimizationModelIR(id),
+                FOREIGN KEY(requirement_id) REFERENCES ModelRequirement(id)
+            );
+
+            CREATE TABLE IF NOT EXISTS AcceptanceTest (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                problem_id INTEGER NOT NULL,
+                topic_id INTEGER NOT NULL,
+                artifact_id INTEGER,
+                test_key TEXT NOT NULL,
+                test_type TEXT NOT NULL,
+                definition_json TEXT NOT NULL DEFAULT '{}',
+                severity TEXT NOT NULL DEFAULT 'error',
+                source TEXT NOT NULL DEFAULT 'deterministic',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(problem_id, artifact_id, test_key),
+                FOREIGN KEY(problem_id) REFERENCES OptimizationProblem(id),
+                FOREIGN KEY(topic_id) REFERENCES Topic(id),
+                FOREIGN KEY(artifact_id) REFERENCES OptimizationArtifact(id)
+            );
+
+            CREATE TABLE IF NOT EXISTS AcceptanceTestRun (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                acceptance_test_id INTEGER NOT NULL,
+                solver_run_id INTEGER,
+                status TEXT NOT NULL,
+                observed_json TEXT NOT NULL DEFAULT '{}',
+                message TEXT,
+                tolerance REAL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(acceptance_test_id) REFERENCES AcceptanceTest(id),
+                FOREIGN KEY(solver_run_id) REFERENCES SolverRun(id)
+            );
+
+            CREATE TABLE IF NOT EXISTS ModelRevision (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                topic_id INTEGER NOT NULL,
+                problem_id INTEGER,
+                parent_topic_id INTEGER,
+                parent_revision_id INTEGER,
+                revision_no INTEGER NOT NULL DEFAULT 1,
+                action TEXT NOT NULL DEFAULT 'build',
+                request_text TEXT NOT NULL,
+                data_asset_ids_json TEXT NOT NULL DEFAULT '[]',
+                model_ir_id INTEGER,
+                artifact_id INTEGER,
+                solver_run_id INTEGER,
+                change_summary_json TEXT NOT NULL DEFAULT '{}',
+                status TEXT NOT NULL DEFAULT 'created',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(topic_id) REFERENCES Topic(id),
+                FOREIGN KEY(problem_id) REFERENCES OptimizationProblem(id),
+                FOREIGN KEY(parent_topic_id) REFERENCES Topic(id),
+                FOREIGN KEY(parent_revision_id) REFERENCES ModelRevision(id),
+                FOREIGN KEY(model_ir_id) REFERENCES OptimizationModelIR(id),
+                FOREIGN KEY(artifact_id) REFERENCES OptimizationArtifact(id),
+                FOREIGN KEY(solver_run_id) REFERENCES SolverRun(id)
+            );
+
+            CREATE TABLE IF NOT EXISTS IndependentCheck (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                problem_id INTEGER NOT NULL,
+                topic_id INTEGER NOT NULL,
+                artifact_id INTEGER,
+                solver_run_id INTEGER,
+                checker_type TEXT NOT NULL,
+                status TEXT NOT NULL,
+                objective_value REAL,
+                max_violation REAL,
+                details_json TEXT NOT NULL DEFAULT '{}',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(problem_id) REFERENCES OptimizationProblem(id),
+                FOREIGN KEY(topic_id) REFERENCES Topic(id),
+                FOREIGN KEY(artifact_id) REFERENCES OptimizationArtifact(id),
+                FOREIGN KEY(solver_run_id) REFERENCES SolverRun(id)
+            );
+
+            CREATE TABLE IF NOT EXISTS RepairAttempt (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                problem_id INTEGER NOT NULL,
+                topic_id INTEGER NOT NULL,
+                repair_type TEXT NOT NULL,
+                attempt_no INTEGER NOT NULL,
+                trigger_signature TEXT NOT NULL,
+                trigger_json TEXT NOT NULL DEFAULT '{}',
+                input_artifact_id INTEGER,
+                output_artifact_id INTEGER,
+                status TEXT NOT NULL DEFAULT 'running',
+                evidence_delta_json TEXT NOT NULL DEFAULT '{}',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                completed_at DATETIME,
+                UNIQUE(problem_id, repair_type, trigger_signature),
+                FOREIGN KEY(problem_id) REFERENCES OptimizationProblem(id),
+                FOREIGN KEY(topic_id) REFERENCES Topic(id),
+                FOREIGN KEY(input_artifact_id) REFERENCES OptimizationArtifact(id),
+                FOREIGN KEY(output_artifact_id) REFERENCES OptimizationArtifact(id)
             );
 
             CREATE INDEX IF NOT EXISTS idx_opt_problem_topic
@@ -1104,6 +1368,28 @@ def init_db():
                 ON SolverRun(problem_id, id DESC);
             CREATE INDEX IF NOT EXISTS idx_model_diagnostic_problem
                 ON ModelDiagnostic(problem_id, status);
+            CREATE INDEX IF NOT EXISTS idx_solve_run_topic
+                ON SolveRun(topic_id, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_solve_event_run
+                ON SolveEvent(solve_run_id, id ASC);
+            CREATE INDEX IF NOT EXISTS idx_data_asset_topic
+                ON DataAsset(topic_id, id ASC);
+            CREATE INDEX IF NOT EXISTS idx_data_field_asset
+                ON DataField(asset_id, ordinal ASC);
+            CREATE INDEX IF NOT EXISTS idx_parameter_binding_problem
+                ON ParameterBinding(problem_id, parameter_name);
+            CREATE INDEX IF NOT EXISTS idx_model_requirement_problem
+                ON ModelRequirement(problem_id, requirement_type);
+            CREATE INDEX IF NOT EXISTS idx_model_diff_problem
+                ON ModelDiff(problem_id, severity, match_status);
+            CREATE INDEX IF NOT EXISTS idx_acceptance_test_problem
+                ON AcceptanceTest(problem_id, id ASC);
+            CREATE INDEX IF NOT EXISTS idx_model_revision_topic
+                ON ModelRevision(topic_id, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_independent_check_problem
+                ON IndependentCheck(problem_id, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_repair_attempt_problem
+                ON RepairAttempt(problem_id, repair_type, id ASC);
             CREATE UNIQUE INDEX IF NOT EXISTS idx_modeling_experience_family_key
                 ON ModelingExperience(family, structure_key);
             CREATE INDEX IF NOT EXISTS idx_modeling_experience_family_status
@@ -1309,6 +1595,19 @@ def init_db():
         _ensure_column(
             conn, "OptimizationArtifact", "component_fingerprints_json", "TEXT"
         )
+        _ensure_column(conn, "ModelDiagnostic", "details_json", "TEXT")
+        _ensure_column(conn, "ModelingExperience", "reviewed_by", "TEXT")
+        _ensure_column(conn, "ModelingExperience", "review_note", "TEXT")
+        _ensure_column(conn, "ModelingExperience", "reviewed_at", "DATETIME")
+        _ensure_column(
+            conn,
+            "ModelingExperience",
+            "experience_type",
+            "TEXT NOT NULL DEFAULT 'structural_pattern'",
+        )
+        _ensure_column(conn, "ModelingExperience", "component_type", "TEXT")
+        _ensure_column(conn, "ModelingExperience", "failure_signature", "TEXT")
+        _ensure_column(conn, "ModelingExperience", "solver_diagnostic", "TEXT")
         # VIKI: Autonomous repair tracking
         conn.execute(
             """CREATE TABLE IF NOT EXISTS VikiTracker (
@@ -2797,7 +3096,7 @@ def insert_optimization_model_ir(
     component_fingerprints_json: str | None = None,
     generator_role: str | None = None,
 ) -> int:
-    ir_json = _truncate(ir_json, MAX_CONTENT_LEN) or "{}"
+    ir_json = _truncate(ir_json, MAX_MODEL_CONTENT_LEN) or "{}"
     ir_hash = hashlib.sha256(ir_json.encode("utf-8")).hexdigest()
     with get_db() as conn:
         cursor = conn.execute(
@@ -2847,7 +3146,7 @@ def insert_optimization_artifact(
     source_artifact_id: int | None = None,
     repair_status: str | None = None,
 ) -> int:
-    content = _truncate(content, MAX_CONTENT_LEN) or ""
+    content = _truncate(content, MAX_MODEL_CONTENT_LEN) or ""
     content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
     with get_db() as conn:
         cursor = conn.execute(
@@ -2952,15 +3251,17 @@ def insert_model_diagnostic(
     solver_run_id: int | None = None,
     status: str = "open",
     source_refs_json: str | None = None,
+    details_json: str | None = None,
 ) -> int:
     with get_db() as conn:
         cursor = conn.execute(
             """
             INSERT INTO ModelDiagnostic (
                 problem_id, topic_id, component_id, artifact_id, solver_run_id,
-                diagnostic_type, severity, message, status, source_refs_json
+                diagnostic_type, severity, message, status, source_refs_json,
+                details_json
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 problem_id,
@@ -2973,6 +3274,7 @@ def insert_model_diagnostic(
                 message,
                 status,
                 source_refs_json,
+                _truncate(details_json, MAX_CONTENT_LEN),
             ),
         )
         return int(cursor.lastrowid)
@@ -3019,6 +3321,130 @@ def update_model_diagnostic_status(
         return cursor.rowcount > 0
 
 
+def create_solve_run(
+    *,
+    topic_id: int,
+    subtopic_id: int | None,
+    input_hash: str,
+    manifest_json: str,
+    manifest_hash: str,
+    execution_mode: str = "pending",
+) -> int:
+    with get_db() as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO SolveRun (
+                topic_id, subtopic_id, status, stage, progress_percent,
+                execution_mode, input_hash, manifest_json, manifest_hash
+            )
+            VALUES (?, ?, 'running', 'created', 0, ?, ?, ?, ?)
+            """,
+            (
+                topic_id,
+                subtopic_id,
+                execution_mode,
+                input_hash,
+                _truncate(manifest_json, MAX_SOLVE_CONTENT_LEN) or "{}",
+                manifest_hash,
+            ),
+        )
+        return int(cursor.lastrowid)
+
+
+def update_solve_run(
+    solve_run_id: int,
+    *,
+    status: str,
+    stage: str,
+    progress_percent: int,
+    execution_mode: str | None = None,
+    terminal_reason: str | None = None,
+    result_json: str | None = None,
+    completed: bool = False,
+) -> bool:
+    with get_db() as conn:
+        cursor = conn.execute(
+            """
+            UPDATE SolveRun
+            SET status = ?,
+                stage = ?,
+                progress_percent = ?,
+                execution_mode = COALESCE(?, execution_mode),
+                terminal_reason = COALESCE(?, terminal_reason),
+                result_json = COALESCE(?, result_json),
+                updated_at = CURRENT_TIMESTAMP,
+                completed_at = CASE
+                    WHEN ? THEN CURRENT_TIMESTAMP
+                    ELSE completed_at
+                END
+            WHERE id = ?
+            """,
+            (
+                status,
+                stage,
+                max(0, min(100, int(progress_percent))),
+                execution_mode,
+                terminal_reason,
+                _truncate(result_json, MAX_SOLVE_CONTENT_LEN),
+                int(completed),
+                solve_run_id,
+            ),
+        )
+        return cursor.rowcount > 0
+
+
+def insert_solve_event(
+    *,
+    solve_run_id: int,
+    topic_id: int,
+    event_type: str,
+    stage: str,
+    status: str,
+    progress_percent: int,
+    message: str | None = None,
+    metadata_json: str | None = None,
+) -> int:
+    with get_db() as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO SolveEvent (
+                solve_run_id, topic_id, event_type, stage, status,
+                progress_percent, message, metadata_json
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                solve_run_id,
+                topic_id,
+                event_type,
+                stage,
+                status,
+                max(0, min(100, int(progress_percent))),
+                _truncate(message, MAX_SUMMARY_LEN),
+                _truncate(metadata_json, MAX_CONTENT_LEN),
+            ),
+        )
+        return int(cursor.lastrowid)
+
+
+def get_solve_run_for_topic(topic_id: int) -> dict | None:
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT * FROM SolveRun WHERE topic_id = ? ORDER BY id DESC LIMIT 1",
+            (topic_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def get_solve_events(solve_run_id: int) -> list[dict]:
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT * FROM SolveEvent WHERE solve_run_id = ? ORDER BY id ASC",
+            (solve_run_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
 def upsert_modeling_experience(
     *,
     family: str,
@@ -3030,19 +3456,29 @@ def upsert_modeling_experience(
     source_refs_json: str | None = None,
     status: str = "candidate",
     validation_summary_json: str | None = None,
+    experience_type: str = "structural_pattern",
+    component_type: str | None = None,
+    failure_signature: str | None = None,
+    solver_diagnostic: str | None = None,
 ) -> int:
     content = _truncate(content, MAX_CONTENT_LEN) or ""
     with get_db() as conn:
         cursor = conn.execute(
             """
             INSERT INTO ModelingExperience (
-                topic_id, family, structure_key, content, applies_when_json,
+                topic_id, family, structure_key, experience_type,
+                component_type, failure_signature, solver_diagnostic,
+                content, applies_when_json,
                 rejects_when_json, source_refs_json, status,
                 validation_summary_json
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(family, structure_key) DO UPDATE SET
                 topic_id = COALESCE(excluded.topic_id, ModelingExperience.topic_id),
+                experience_type = excluded.experience_type,
+                component_type = COALESCE(excluded.component_type, ModelingExperience.component_type),
+                failure_signature = COALESCE(excluded.failure_signature, ModelingExperience.failure_signature),
+                solver_diagnostic = COALESCE(excluded.solver_diagnostic, ModelingExperience.solver_diagnostic),
                 content = excluded.content,
                 applies_when_json = COALESCE(
                     excluded.applies_when_json,
@@ -3068,6 +3504,10 @@ def upsert_modeling_experience(
                 topic_id,
                 family,
                 structure_key,
+                experience_type,
+                component_type,
+                failure_signature,
+                solver_diagnostic,
                 content,
                 applies_when_json,
                 rejects_when_json,
@@ -3084,6 +3524,10 @@ def list_modeling_experiences(
     family: str | None = None,
     status: str | None = None,
     limit: int | None = None,
+    experience_type: str | None = None,
+    component_type: str | None = None,
+    failure_signature: str | None = None,
+    solver_diagnostic: str | None = None,
 ) -> list[dict]:
     clauses: list[str] = []
     params: list[Any] = []
@@ -3093,6 +3537,15 @@ def list_modeling_experiences(
     if status is not None:
         clauses.append("status = ?")
         params.append(status)
+    for column, value in (
+        ("experience_type", experience_type),
+        ("component_type", component_type),
+        ("failure_signature", failure_signature),
+        ("solver_diagnostic", solver_diagnostic),
+    ):
+        if value is not None:
+            clauses.append(f"{column} = ?")
+            params.append(value)
     query = "SELECT * FROM ModelingExperience"
     if clauses:
         query += f" WHERE {' AND '.join(clauses)}"

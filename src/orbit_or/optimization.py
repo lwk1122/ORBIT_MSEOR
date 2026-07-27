@@ -8,10 +8,14 @@ without provider access.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import importlib.util
 import json
 import math
+import os
 import re
+import tempfile
+import time
 from typing import Any
 
 
@@ -1101,6 +1105,68 @@ def _indexed_index_set_names(raw: Any) -> list[str]:
     return []
 
 
+def _indexed_alias_sets(indexed_ir: dict[str, Any]) -> dict[str, set[str]]:
+    aliases: dict[str, set[str]] = {}
+
+    def collect(value: Any) -> None:
+        if isinstance(value, dict):
+            for key in ("for_each", "sum_over", "sum"):
+                mapping = value.get(key)
+                if isinstance(mapping, dict):
+                    for alias, set_name in mapping.items():
+                        aliases.setdefault(str(alias), set()).add(str(set_name))
+            for item in value.values():
+                collect(item)
+        elif isinstance(value, list):
+            for item in value:
+                collect(item)
+
+    collect(
+        {
+            "objective": indexed_ir.get("objective") or {},
+            "constraints": indexed_ir.get("constraints") or [],
+        }
+    )
+    return aliases
+
+
+def _indexed_normalize_variable_indices(
+    declaration: dict[str, Any],
+    *,
+    sets: dict[str, list[Any]],
+    aliases: dict[str, set[str]],
+) -> dict[str, Any]:
+    raw_indices = declaration.get("indices") or declaration.get("indexes") or []
+    if not isinstance(raw_indices, (list, dict)):
+        return declaration
+    set_names = set(sets)
+    casefold_sets: dict[str, list[str]] = {}
+    for set_name in set_names:
+        casefold_sets.setdefault(set_name.casefold(), []).append(set_name)
+
+    def resolve(raw: Any) -> str:
+        name = str(raw)
+        if name in set_names:
+            return name
+        casefold_matches = casefold_sets.get(name.casefold(), [])
+        if len(casefold_matches) == 1:
+            return casefold_matches[0]
+        alias_matches = aliases.get(name, set())
+        if len(alias_matches) == 1:
+            return next(iter(alias_matches))
+        return name
+
+    normalized = dict(declaration)
+    if isinstance(raw_indices, list):
+        normalized["indices"] = [resolve(value) for value in raw_indices]
+    else:
+        normalized["indices"] = {
+            str(alias): resolve(set_name) for alias, set_name in raw_indices.items()
+        }
+    normalized.pop("indexes", None)
+    return normalized
+
+
 def _indexed_scalar_suffix(values: list[Any]) -> str:
     return "_".join(re.sub(r"[^A-Za-z0-9_]", "_", str(value)).strip("_") for value in values)
 
@@ -1174,8 +1240,9 @@ def _indexed_numeric_ref(
         if isinstance(parameter, dict) and isinstance(parameter.get("value"), (int, float)):
             return float(parameter["value"])
     if isinstance(value, dict):
-        if "value" in value and isinstance(value["value"], (int, float)):
-            return float(value["value"])
+        for key in ("value", "literal", "constant"):
+            if key in value and isinstance(value[key], (int, float)):
+                return float(value[key])
         parameter_name = value.get("parameter") or value.get("param")
         if parameter_name:
             parameter = parameters.get(str(parameter_name))
@@ -1266,7 +1333,12 @@ def _indexed_expression(
     context: dict[str, Any],
 ) -> tuple[dict[str, float], float]:
     if isinstance(expression, (int, float, str)) or (
-        isinstance(expression, dict) and ("parameter" in expression or "param" in expression)
+        isinstance(expression, dict)
+        and any(
+            key in expression
+            for key in ("parameter", "param", "value", "literal", "constant")
+        )
+        and not expression.get("terms")
     ):
         return {}, _indexed_numeric_ref(expression, parameters=parameters, context=context)
 
@@ -1282,7 +1354,11 @@ def _indexed_expression(
         )
 
     coeffs: dict[str, float] = {}
-    terms = expression.get("terms") or []
+    raw_terms = expression.get("terms")
+    if raw_terms is None and (expression.get("variable") or expression.get("var")):
+        terms = [expression]
+    else:
+        terms = raw_terms or []
     raw_constant = expression.get("constant")
     if raw_constant is None and not terms:
         raw_constant = expression.get("expression")
@@ -1291,6 +1367,11 @@ def _indexed_expression(
         if not isinstance(term, dict):
             raise ValueError(f"Unsupported indexed term: {term!r}")
         sum_over = term.get("sum_over") or term.get("sum") or {}
+        if term.get("where") and not sum_over:
+            raise ValueError(
+                "Indexed term-level where requires sum_over; use constraint-level where "
+                "for filtering a constraint family"
+            )
         if sum_over:
             for local_context in _indexed_iter_contexts(
                 {str(key): str(value) for key, value in dict(sum_over).items()},
@@ -1392,8 +1473,13 @@ def build_lp_artifact_from_indexed_ir(indexed_ir: dict[str, Any]) -> dict[str, A
         for name, raw in (indexed_ir.get("sets") or {}).items()
     }
     parameters = dict(indexed_ir.get("parameters") or {})
+    index_aliases = _indexed_alias_sets(indexed_ir)
     variable_declarations = {
-        str(item.get("symbol") or item.get("name")): item
+        str(item.get("symbol") or item.get("name")): _indexed_normalize_variable_indices(
+            item,
+            sets=sets,
+            aliases=index_aliases,
+        )
         for item in (indexed_ir.get("variables") or [])
         if isinstance(item, dict) and (item.get("symbol") or item.get("name"))
     }
@@ -1523,14 +1609,45 @@ def persist_lp_artifact_from_indexed_ir(
     topic_id: int,
     problem_id: int,
     indexed_ir: dict[str, Any],
+    materialized_ir: dict[str, Any] | None = None,
+    binding_report: dict[str, Any] | None = None,
     generator_role: str = "indexed_ir_scalarizer",
 ) -> dict[str, Any]:
     """Scalarize and persist an LP artifact from a finite indexed IR."""
     from . import api
 
-    generated = build_lp_artifact_from_indexed_ir(indexed_ir)
+    compiled_ir = materialized_ir or indexed_ir
+    generated = build_lp_artifact_from_indexed_ir(compiled_ir)
+    persisted_ir = dict(indexed_ir)
+    if binding_report:
+        persisted_ir["binding_summary"] = {
+            "status": binding_report.get("status"),
+            "bound_names": binding_report.get("bound_names") or [],
+            "asset_refs": sorted(
+                {
+                    ref
+                    for record in binding_report.get("records") or []
+                    for ref in record.get("source_refs") or []
+                }
+            ),
+            "materialized_ir_sha256": hashlib.sha256(
+                json.dumps(compiled_ir, ensure_ascii=True, sort_keys=True).encode("utf-8")
+            ).hexdigest(),
+        }
+    ir_json = json.dumps(persisted_ir, ensure_ascii=True, sort_keys=True)
     diagnostic_ids: list[int] = []
     if not generated["accepted"]:
+        model_ir_id = api.insert_optimization_model_ir(
+            problem_id=problem_id,
+            topic_id=topic_id,
+            ir_json=ir_json,
+            status="compile_failed",
+            validation_notes=json.dumps(
+                generated.get("validation") or {}, ensure_ascii=True, sort_keys=True
+            ),
+            linked_component_ids_json="[]",
+            generator_role=generator_role,
+        )
         for issue in generated.get("issues", []):
             diagnostic_ids.append(
                 api.insert_model_diagnostic(
@@ -1543,21 +1660,103 @@ def persist_lp_artifact_from_indexed_ir(
             )
         return {
             **generated,
+            "model_ir_id": model_ir_id,
             "artifact_id": None,
             "diagnostic_ids": diagnostic_ids,
         }
 
+    model_ir_id = api.insert_optimization_model_ir(
+        problem_id=problem_id,
+        topic_id=topic_id,
+        ir_json=ir_json,
+        status="compiled",
+        validation_notes=json.dumps(
+            generated.get("validation") or {}, ensure_ascii=True, sort_keys=True
+        ),
+        linked_component_ids_json="[]",
+        generator_role=generator_role,
+    )
+    parsed = parse_lp_artifact(generated["content"])
+    problem = api.get_optimization_problem(problem_id) or {}
+    source_refs_json = str(problem.get("source_refs_json") or "[]")
+    component_ids: list[int] = []
+    objective_coeffs = {
+        variable: coefficient
+        for variable, coefficient in zip(parsed.variables, parsed.objective)
+        if not math.isclose(coefficient, 0.0)
+    }
+    objective_formal = (
+        f"{parsed.direction} {_format_linear_expression(objective_coeffs)}"
+    )
+    component_ids.append(
+        api.insert_optimization_component(
+            problem_id=problem_id,
+            topic_id=topic_id,
+            component_type="objective",
+            natural_text="Objective compiled deterministically from the structured model IR.",
+            formal_text=objective_formal,
+            symbol="obj",
+            source_refs_json=source_refs_json,
+            review_status="executable",
+            validation_notes=f"Compiled from OptimizationModelIR {model_ir_id}.",
+        )
+    )
+    for index, variable in enumerate(parsed.variables):
+        low, high = parsed.bounds[index]
+        if parsed.integrality[index] == 1 and math.isclose(low or 0.0, 0.0) and math.isclose(
+            high or 0.0, 1.0
+        ):
+            domain = "binary"
+        elif parsed.integrality[index] == 1:
+            domain = "integer"
+        elif low is not None and low >= 0:
+            domain = "nonnegative continuous"
+        else:
+            domain = "continuous"
+        component_ids.append(
+            api.insert_optimization_component(
+                problem_id=problem_id,
+                topic_id=topic_id,
+                component_type="decision_variable",
+                natural_text=f"Scalar decision variable {variable} compiled from the structured model IR.",
+                formal_text=variable,
+                symbol=variable,
+                domain=domain,
+                source_refs_json=source_refs_json,
+                review_status="executable",
+                validation_notes=f"Compiled from OptimizationModelIR {model_ir_id}.",
+            )
+        )
+    for index, constraint in enumerate(parsed.constraints, start=1):
+        raw = str(constraint.get("raw") or "").strip()
+        label = raw.split(":", 1)[0].strip() if ":" in raw else f"c{index}"
+        component_ids.append(
+            api.insert_optimization_component(
+                problem_id=problem_id,
+                topic_id=topic_id,
+                component_type="constraint",
+                natural_text="Constraint compiled deterministically from the structured model IR.",
+                formal_text=raw,
+                symbol=label,
+                source_refs_json=source_refs_json,
+                review_status="executable",
+                validation_notes=f"Compiled from OptimizationModelIR {model_ir_id}.",
+            )
+        )
     persisted = persist_lp_artifact(
         topic_id=topic_id,
         problem_id=problem_id,
         content=generated["content"],
-        linked_component_ids=[],
+        linked_component_ids=component_ids,
         generator_role=generator_role,
     )
     return {
         **generated,
+        "model_ir_id": model_ir_id,
+        "component_ids": component_ids,
         "artifact_id": persisted["artifact_id"],
         "diagnostic_ids": persisted["diagnostic_ids"],
+        "binding_report": binding_report or {"status": "valid", "records": [], "issues": []},
     }
 
 
@@ -2450,7 +2649,46 @@ Problem statement:
 """
 
 
-def build_indexed_model_ir_prompt(source_text: str) -> str:
+def build_indexed_model_ir_prompt(
+    source_text: str,
+    *,
+    data_catalog: list[dict[str, Any]] | None = None,
+    requirement_contract: list[dict[str, Any]] | None = None,
+    experience_context: list[dict[str, Any]] | None = None,
+) -> str:
+    grounding = ""
+    if data_catalog:
+        grounding = f"""
+
+Structured data catalog (schema only; numeric rows are intentionally hidden):
+{json.dumps(data_catalog, ensure_ascii=False, indent=2)}
+
+Data binding rules:
+- Do not copy, guess, summarize, or invent values from attached data files.
+- A set backed by a field must use
+  {{"binding":{{"asset":"file.csv","field":"field_name"}}}}.
+- A parameter backed by a table must use
+  {{"binding":{{"asset":"file.csv","key_fields":["key"],"value_field":"value"}}}}.
+- A safe derived parameter may instead use
+  {{"derived":{{"asset":"file.csv","key_fields":["key"],"expression":"sqrt(dx**2 + dy**2)"}}}}.
+- Field names must exactly match normalized names in the catalog. Deterministic
+  code will read and bind the hidden rows after generation.
+"""
+    contract = ""
+    if requirement_contract:
+        contract = f"""
+
+High-observability source requirements to preserve:
+{json.dumps(requirement_contract, ensure_ascii=False, indent=2)}
+"""
+    experience = ""
+    if experience_context:
+        experience = f"""
+
+Reviewed structural experiences (apply only when their conditions match; never
+copy case-specific numbers):
+{json.dumps(experience_context, ensure_ascii=False, indent=2)}
+"""
     return f"""\
 Extract a finite indexed LP/MILP representation for this operations research
 problem. This is an intermediate representation; deterministic code will
@@ -2502,6 +2740,7 @@ Expression rules:
 - If the source lacks enough numeric data or the model is nonlinear, return
   {{"schema":"orbit_indexed_model_ir.v1","status":"insufficient_data","issues":[{{"issue_type":"missing_data","message":"..."}}]}}.
 - Do not return LP text, Python code, markdown, or prose.
+{grounding}{contract}{experience}
 
 Problem statement:
 {source_text}
@@ -2513,6 +2752,8 @@ def build_indexed_model_ir_repair_prompt(
     source_text: str,
     indexed_ir: dict[str, Any],
     validation: dict[str, Any],
+    data_catalog: list[dict[str, Any]] | None = None,
+    requirement_contract: list[dict[str, Any]] | None = None,
 ) -> str:
     return f"""\
 Repair this finite indexed LP/MILP IR so deterministic scalarization can
@@ -2534,9 +2775,66 @@ Validation issues:
 Current indexed IR:
 {json.dumps(indexed_ir, ensure_ascii=False, indent=2)}
 
+Structured data catalog (schema only):
+{json.dumps(data_catalog or [], ensure_ascii=False, indent=2)}
+
+Source requirement contract:
+{json.dumps(requirement_contract or [], ensure_ascii=False, indent=2)}
+
 Problem statement:
 {source_text}
 """
+
+
+def _repair_type_for_validation(
+    *,
+    indexed_ir: dict[str, Any] | None,
+    issues: list[dict[str, Any]],
+) -> str:
+    if indexed_ir is None:
+        return "schema"
+    issue_types = " ".join(str(item.get("issue_type") or "") for item in issues)
+    if "binding" in issue_types:
+        return "binding"
+    if "model_contract" in issue_types:
+        return "semantic"
+    return "schema"
+
+
+def _candidate_contract_report(
+    *,
+    indexed_ir: dict[str, Any] | None,
+    binding_report: dict[str, Any] | None,
+    requirement_contract: list[dict[str, Any]] | None,
+) -> dict[str, Any]:
+    if not isinstance(indexed_ir, dict):
+        return {"status": "invalid", "rows": [], "summary": {"errors": 1}}
+    from .model_assurance import evaluate_model_diff
+
+    return evaluate_model_diff(
+        indexed_ir=indexed_ir,
+        requirements=requirement_contract or [],
+        binding_report=binding_report,
+    )
+
+
+def _contract_validation_issues(report: dict[str, Any]) -> list[dict[str, Any]]:
+    issues: list[dict[str, Any]] = []
+    for row in report.get("rows") or []:
+        if row.get("match_status") == "matched" or row.get("severity") == "info":
+            continue
+        issues.append(
+            {
+                "issue_type": "model_contract_difference",
+                "severity": row.get("severity") or "warning",
+                "message": (
+                    f"{row.get('requirement_key') or 'requirement'}: "
+                    f"{row.get('match_status') or 'difference'}; "
+                    f"{json.dumps(row.get('differences') or {}, ensure_ascii=True, sort_keys=True)}"
+                ),
+            }
+        )
+    return issues
 
 
 def persist_component_payloads(
@@ -2658,15 +2956,46 @@ async def extract_indexed_ir_candidate_tournament(
     model: str = "",
     temperature: float = 0.4,
     candidate_count: int = 2,
+    max_tokens: int | None = None,
+    allow_repair: bool = True,
+    repair_invalid_json: bool = True,
+    provider_max_retries: int = 3,
     generator_role: str = "or_indexed_ir_extractor",
+    data_catalog: list[dict[str, Any]] | None = None,
+    data_context: dict[str, Any] | None = None,
+    requirement_contract: list[dict[str, Any]] | None = None,
+    experience_context: list[dict[str, Any]] | None = None,
+    repair_budgets: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Generate indexed IR candidates, scalarize them, and persist the best LP."""
     from . import api
     from .broker import DEFAULT_MAX_TOKENS, llm_call
     from .json_utils import extract_json_object
 
-    prompt = build_indexed_model_ir_prompt(source_text)
+    from .data_grounding import materialize_indexed_ir_bindings, persist_binding_report
+    from .repair_state import RepairController, RepairPolicy
+
+    prompt = build_indexed_model_ir_prompt(
+        source_text,
+        data_catalog=data_catalog,
+        requirement_contract=requirement_contract,
+        experience_context=experience_context,
+    )
     candidates: list[dict[str, Any]] = []
+    repair_controller = RepairController(
+        problem_id=problem_id,
+        topic_id=topic_id,
+        policy=RepairPolicy(
+            repair_budgets
+            or {
+                "schema": 1 if allow_repair else 0,
+                "binding": 1 if allow_repair else 0,
+                "semantic": 1 if allow_repair else 0,
+                "iis": 0,
+                "runtime": 0,
+            }
+        ),
+    )
     for index in range(max(1, min(candidate_count, 4))):
         response = await llm_call(
             f"{prompt}\n\nGenerate candidate {index + 1} independently.",
@@ -2678,12 +3007,19 @@ async def extract_indexed_ir_candidate_tournament(
             model=model,
             temperature=temperature,
             role="or_indexed_ir_extractor",
-            max_tokens=DEFAULT_MAX_TOKENS,
+            max_tokens=max_tokens or DEFAULT_MAX_TOKENS,
             require_json=True,
+            repair_invalid_json=repair_invalid_json,
+            provider_max_retries=provider_max_retries,
+            topic_id=topic_id,
         )
         parsed = extract_json_object(response.text)
         indexed_ir = _indexed_ir_from_parsed(parsed)
         diagnostics: list[dict[str, Any]] = []
+        binding_result = {
+            "indexed_ir": indexed_ir,
+            "report": {"status": "valid", "records": [], "issues": [], "bound_names": []},
+        }
         if indexed_ir is None:
             generated = {
                 "accepted": False,
@@ -2704,26 +3040,83 @@ async def extract_indexed_ir_candidate_tournament(
                 "issues": [],
             }
         else:
-            generated = build_lp_artifact_from_indexed_ir(indexed_ir)
+            binding_result = materialize_indexed_ir_bindings(
+                indexed_ir,
+                data_context,
+                source_text=source_text,
+            )
+            if binding_result["report"]["status"] == "valid":
+                generated = build_lp_artifact_from_indexed_ir(binding_result["indexed_ir"])
+            else:
+                generated = {
+                    "accepted": False,
+                    "content": "",
+                    "validation": {
+                        "status": "invalid",
+                        "issues": binding_result["report"]["issues"],
+                    },
+                    "issues": binding_result["report"]["issues"],
+                }
+        contract_report = _candidate_contract_report(
+            indexed_ir=binding_result.get("indexed_ir"),
+            binding_report=binding_result.get("report"),
+            requirement_contract=requirement_contract,
+        )
+        contract_issues = _contract_validation_issues(contract_report)
         diagnostics.extend(generated.get("issues") or [])
+        diagnostics.extend(contract_issues)
+        candidate_accepted = bool(generated.get("accepted")) and contract_report.get("status") == "valid"
+        candidate_validation = dict(generated.get("validation") or {})
+        if contract_report.get("status") != "valid":
+            candidate_validation = {
+                **candidate_validation,
+                "status": "invalid",
+                "issues": [
+                    *(candidate_validation.get("issues") or []),
+                    *contract_issues,
+                ],
+            }
         candidates.append(
             {
                 "candidate_index": index,
                 "repair_attempt": False,
                 "indexed_ir": indexed_ir,
+                "materialized_ir": binding_result.get("indexed_ir"),
+                "binding_report": binding_result.get("report"),
                 "content": generated.get("content") or "",
                 "model_language": "lp",
-                "validation": generated.get("validation") or {},
+                "validation": candidate_validation,
                 "diagnostics": diagnostics,
+                "model_diff": contract_report,
                 "raw_text": response.text,
             }
         )
-        if indexed_ir is not None and not generated.get("accepted"):
+        repair_issues = list(candidate_validation.get("issues") or diagnostics)
+        repair_type = _repair_type_for_validation(
+            indexed_ir=indexed_ir,
+            issues=repair_issues,
+        )
+        repair_attempt_id = (
+            repair_controller.begin(
+                repair_type,
+                {
+                    "candidate_index": index,
+                    "issues": repair_issues,
+                    "binding_status": (binding_result.get("report") or {}).get("status"),
+                    "model_diff": contract_report.get("summary") or {},
+                },
+            )
+            if allow_repair and not candidate_accepted
+            else None
+        )
+        if repair_attempt_id is not None:
             repair_response = await llm_call(
                 build_indexed_model_ir_repair_prompt(
                     source_text=source_text,
-                    indexed_ir=indexed_ir,
-                    validation=generated.get("validation") or {},
+                    indexed_ir=indexed_ir or {},
+                    validation=candidate_validation,
+                    data_catalog=data_catalog,
+                    requirement_contract=requirement_contract,
                 ),
                 system_prompt=(
                     "You repair finite indexed LP/MILP model IR. "
@@ -2733,11 +3126,18 @@ async def extract_indexed_ir_candidate_tournament(
                 model=model,
                 temperature=min(temperature, 0.2),
                 role="or_indexed_ir_repair",
-                max_tokens=DEFAULT_MAX_TOKENS,
+                max_tokens=max_tokens or DEFAULT_MAX_TOKENS,
                 require_json=True,
+                repair_invalid_json=repair_invalid_json,
+                provider_max_retries=provider_max_retries,
+                topic_id=topic_id,
             )
             repair_parsed = extract_json_object(repair_response.text)
             repair_ir = _indexed_ir_from_parsed(repair_parsed)
+            repair_binding_result = {
+                "indexed_ir": repair_ir,
+                "report": {"status": "valid", "records": [], "issues": [], "bound_names": []},
+            }
             if repair_ir is None:
                 repair_generated = {
                     "accepted": False,
@@ -2758,18 +3158,70 @@ async def extract_indexed_ir_candidate_tournament(
                     "issues": [],
                 }
             else:
-                repair_generated = build_lp_artifact_from_indexed_ir(repair_ir)
+                repair_binding_result = materialize_indexed_ir_bindings(
+                    repair_ir,
+                    data_context,
+                    source_text=source_text,
+                )
+                if repair_binding_result["report"]["status"] == "valid":
+                    repair_generated = build_lp_artifact_from_indexed_ir(
+                        repair_binding_result["indexed_ir"]
+                    )
+                else:
+                    repair_generated = {
+                        "accepted": False,
+                        "content": "",
+                        "validation": {
+                            "status": "invalid",
+                            "issues": repair_binding_result["report"]["issues"],
+                        },
+                        "issues": repair_binding_result["report"]["issues"],
+                    }
+            repair_contract_report = _candidate_contract_report(
+                indexed_ir=repair_binding_result.get("indexed_ir"),
+                binding_report=repair_binding_result.get("report"),
+                requirement_contract=requirement_contract,
+            )
+            repair_contract_issues = _contract_validation_issues(
+                repair_contract_report
+            )
+            repair_validation = dict(repair_generated.get("validation") or {})
+            if repair_contract_report.get("status") != "valid":
+                repair_validation = {
+                    **repair_validation,
+                    "status": "invalid",
+                    "issues": [
+                        *(repair_validation.get("issues") or []),
+                        *repair_contract_issues,
+                    ],
+                }
+            repair_accepted = bool(repair_generated.get("accepted")) and repair_contract_report.get("status") == "valid"
             candidates.append(
                 {
                     "candidate_index": index,
                     "repair_attempt": True,
                     "indexed_ir": repair_ir,
+                    "materialized_ir": repair_binding_result.get("indexed_ir"),
+                    "binding_report": repair_binding_result.get("report"),
                     "content": repair_generated.get("content") or "",
                     "model_language": "lp",
-                    "validation": repair_generated.get("validation") or {},
-                    "diagnostics": repair_generated.get("issues") or [],
+                    "validation": repair_validation,
+                    "diagnostics": [
+                        *(repair_generated.get("issues") or []),
+                        *repair_contract_issues,
+                    ],
+                    "model_diff": repair_contract_report,
                     "raw_text": repair_response.text,
                 }
+            )
+            repair_controller.complete(
+                repair_attempt_id,
+                status="resolved" if repair_accepted else "stopped",
+                evidence={
+                    "validation": repair_validation,
+                    "binding_status": (repair_binding_result.get("report") or {}).get("status"),
+                    "model_diff": repair_contract_report.get("summary") or {},
+                },
             )
 
     ranked = rank_modeling_candidates(candidates)
@@ -2780,8 +3232,17 @@ async def extract_indexed_ir_candidate_tournament(
             topic_id=topic_id,
             problem_id=problem_id,
             indexed_ir=best["indexed_ir"],
+            materialized_ir=best.get("materialized_ir"),
+            binding_report=best.get("binding_report"),
             generator_role=generator_role,
         )
+        if persisted.get("model_ir_id") and best.get("binding_report"):
+            persisted["binding_ids"] = persist_binding_report(
+                problem_id=problem_id,
+                topic_id=topic_id,
+                model_ir_id=int(persisted["model_ir_id"]),
+                report=best["binding_report"],
+            )
     elif best:
         persisted["diagnostic_ids"].append(
             api.insert_model_diagnostic(
@@ -2796,8 +3257,10 @@ async def extract_indexed_ir_candidate_tournament(
     return {
         "best": best,
         "ranked": ranked,
+        "model_ir_id": persisted.get("model_ir_id"),
         "artifact_id": persisted.get("artifact_id"),
         "diagnostic_ids": persisted.get("diagnostic_ids", []),
+        "binding_ids": persisted.get("binding_ids", []),
     }
 
 
@@ -2843,13 +3306,12 @@ async def extract_component_candidate_tournament(
     problem_id: int,
     source_text: str,
     provider_profile: str = "minimax",
-<<<<<<< Updated upstream
-    model: str = "",
+    model: str | None = None,
     temperature: float = 0.7,
     solver_only: bool = False,
-=======
-    model: str | None = None,
->>>>>>> Stashed changes
+    single_call: bool = False,
+    repair_invalid_json: bool = True,
+    provider_max_retries: int = 3,
     candidate_count: int = 3,
     default_review_status: str = "candidate",
     default_source_refs: list[str] | None = None,
@@ -2867,35 +3329,16 @@ async def extract_component_candidate_tournament(
         if solver_only
         else build_component_extraction_prompt(source_text)
     )
+    bounded_count = max(1, min(candidate_count, 8))
     candidates: list[dict[str, Any]] = []
-    for index in range(max(1, min(candidate_count, 8))):
-        response = await llm_call(
-            f"{prompt}\n\nGenerate candidate {index + 1} with independent wording.",
-            system_prompt=(
-                "You extract optimization model components. Return strict JSON only."
-            ),
-            provider_profile=provider_profile,
-            model=model,
-            temperature=temperature,
-            role="or_component_extractor",
-            max_tokens=DEFAULT_MAX_TOKENS,
-            require_json=True,
-        )
-        parsed = extract_json_object(response.text)
-        diagnostics: list[dict[str, Any]] = []
-        payloads: list[dict[str, Any]] = []
-        if isinstance(parsed, dict) and isinstance(parsed.get("components"), list):
-            payloads = [item for item in parsed["components"] if isinstance(item, dict)]
-            for payload in payloads:
-                diagnostics.extend(issue.__dict__ for issue in validate_component_payload(payload))
-        else:
-            diagnostics.append(
-                {
-                    "issue_type": "component_extraction_parse_error",
-                    "severity": "error",
-                    "message": "Component extractor did not return {'components': [...]} JSON.",
-                }
-            )
+
+    def append_candidate(
+        *,
+        index: int,
+        payloads: list[dict[str, Any]],
+        diagnostics: list[dict[str, Any]],
+        raw_text: str,
+    ) -> None:
         components = _candidate_components_from_payloads(
             payloads,
             review_status="reviewed",
@@ -2914,12 +3357,10 @@ async def extract_component_candidate_tournament(
                 "model_language": "lp",
                 "validation": generated.get("validation") or {},
                 "diagnostics": diagnostics + list(generated.get("issues") or []),
-                "raw_text": response.text,
+                "raw_text": raw_text,
             }
         )
 
-<<<<<<< Updated upstream
-=======
     if single_call and bounded_count > 1:
         response = await llm_call(
             (
@@ -2933,9 +3374,13 @@ async def extract_component_candidate_tournament(
             ),
             provider_profile=provider_profile,
             model=model,
+            temperature=temperature,
             role="or_component_extractor",
-            max_tokens=COMPONENT_EXTRACTOR_MAX_TOKENS,
+            max_tokens=DEFAULT_MAX_TOKENS,
             require_json=True,
+            repair_invalid_json=repair_invalid_json,
+            provider_max_retries=provider_max_retries,
+            topic_id=topic_id,
         )
         parsed = extract_json_object(response.text)
         raw_candidates = []
@@ -2978,9 +3423,13 @@ async def extract_component_candidate_tournament(
                 ),
                 provider_profile=provider_profile,
                 model=model,
+                temperature=temperature,
                 role="or_component_extractor",
-                max_tokens=COMPONENT_EXTRACTOR_MAX_TOKENS,
+                max_tokens=DEFAULT_MAX_TOKENS,
                 require_json=True,
+                repair_invalid_json=repair_invalid_json,
+                provider_max_retries=provider_max_retries,
+                topic_id=topic_id,
             )
             parsed = extract_json_object(response.text)
             diagnostics: list[dict[str, Any]] = []
@@ -3006,7 +3455,6 @@ async def extract_component_candidate_tournament(
                 raw_text=response.text,
             )
 
->>>>>>> Stashed changes
     ranked = rank_modeling_candidates(candidates)
     best = ranked[0] if ranked else None
     persisted: dict[str, Any] = {"component_ids": [], "diagnostic_ids": []}
@@ -3444,6 +3892,9 @@ def select_best_modeling_candidate(
 def available_solver_backends() -> dict[str, dict[str, Any]]:
     """Return solver backend capabilities without importing heavy modules."""
     scipy_available = importlib.util.find_spec("scipy") is not None
+    highspy_available = importlib.util.find_spec("highspy") is not None
+    ortools_available = importlib.util.find_spec("ortools") is not None
+    gurobi_available = importlib.util.find_spec("gurobipy") is not None
     return {
         "scipy_linprog": {
             "model_languages": ["lp"],
@@ -3469,7 +3920,201 @@ def available_solver_backends() -> dict[str, dict[str, Any]]:
             "available": True,
             "executes": False,
         },
+        "highs_native": {
+            "model_languages": ["lp", "mps"],
+            "model_classes": ["continuous_linear_program", "linear_or_mixed_integer_program"],
+            "available": highspy_available,
+            "executes": True,
+            "diagnostics": ["status", "solution_quality"],
+        },
+        "ortools_linear": {
+            "model_languages": ["lp"],
+            "model_classes": ["continuous_linear_program", "linear_or_mixed_integer_program"],
+            "available": ortools_available,
+            "executes": True,
+            "diagnostics": ["status"],
+        },
+        "ortools_cp_sat": {
+            "model_languages": ["cp_sat_json"],
+            "model_classes": ["integer_constraint_program"],
+            "available": ortools_available,
+            "executes": True,
+            "diagnostics": ["status", "best_bound", "wall_time"],
+        },
+        "ortools_routing": {
+            "model_languages": ["routing_json"],
+            "model_classes": ["tsp", "cvrp"],
+            "available": ortools_available,
+            "executes": True,
+            "diagnostics": ["route_feasibility", "objective"],
+        },
+        "scipy_quadratic": {
+            "model_languages": ["quadratic_ir"],
+            "model_classes": [
+                "continuous_convex_quadratic_program",
+                "continuous_convex_quadratically_constrained_program",
+            ],
+            "available": scipy_available,
+            "executes": True,
+            "diagnostics": ["convexity", "constraint_violation", "first_order_status"],
+        },
+        "gurobi": {
+            "model_languages": ["lp", "mps", "quadratic_ir"],
+            "model_classes": [
+                "continuous_linear_program",
+                "linear_or_mixed_integer_program",
+                "convex_quadratic_program",
+                "convex_quadratically_constrained_program",
+            ],
+            "available": gurobi_available,
+            "executes": True,
+            "diagnostics": ["iis", "feas_relax", "sensitivity", "solution_quality"],
+        },
     }
+
+
+def assess_problem_capability(problem_text: str) -> dict[str, Any]:
+    """Classify explicit non-LP requests without silently linearizing them."""
+    text = str(problem_text or "")
+    capabilities = available_solver_backends()
+    if re.search(r"\b(?:vehicle\s+routing|cvrp|vrp|routing\s+problem)\b", text, re.IGNORECASE):
+        backend = "ortools_routing"
+        model_class = "routing"
+    elif re.search(r"\b(?:cp[- ]?sat|constraint\s+programming)\b", text, re.IGNORECASE):
+        backend = "ortools_cp_sat"
+        model_class = "constraint_programming"
+    elif re.search(r"\b(?:nonconvex|non-convex)\b", text, re.IGNORECASE):
+        return {
+            "model_class": "general_nonlinear",
+            "supported": False,
+            "backend": None,
+            "reason": "Nonconvex models are not silently approximated.",
+        }
+    elif re.search(r"\b(?:quadratic|qp|qcp|quadratically)\b", text, re.IGNORECASE):
+        backend = "scipy_quadratic"
+        model_class = "convex_quadratic"
+    elif re.search(r"\b(?:nonlinear|non-linear|nlp)\b", text, re.IGNORECASE):
+        return {
+            "model_class": "general_nonlinear",
+            "supported": False,
+            "backend": None,
+            "reason": "General nonlinear and nonconvex models are not silently approximated.",
+        }
+    else:
+        return {
+            "model_class": "linear_or_mixed_integer",
+            "supported": True,
+            "backend": "auto",
+            "reason": "LP/MILP structured artifact route.",
+        }
+    available = bool(capabilities.get(backend, {}).get("available"))
+    return {
+        "model_class": model_class,
+        "supported": available,
+        "backend": backend,
+        "reason": (
+            f"{backend} is available."
+            if available
+            else f"{backend} is required but not installed in this environment."
+        ),
+    }
+
+
+def build_tsp_artifact_from_source(source_text: str) -> dict[str, Any]:
+    """Build a conservative exact-TSP JSON artifact from a complete source matrix."""
+    from .template_solvers import solve_with_template
+
+    result = solve_with_template(str(source_text or ""))
+    if not result.matched or result.template_id != "tsp_routing_enum":
+        issues = [
+            {
+                "issue_type": "insufficient_tsp_cost_matrix",
+                "severity": "error",
+                "message": (
+                    "A complete directed cost matrix is required before the "
+                    "deterministic TSP artifact can be built."
+                ),
+            }
+        ]
+        return {
+            "accepted": False,
+            "content": "",
+            "issues": issues,
+            "validation": {"status": "invalid", "issues": issues},
+        }
+    payload = {
+        "schema": "orbit_tsp.v1",
+        "status": result.status,
+        "objective_value": result.objective_value,
+        "variable_values": result.variable_values or {},
+        **(result.artifact or {}),
+    }
+    return {
+        "accepted": True,
+        "content": json.dumps(payload, ensure_ascii=True, sort_keys=True),
+        "issues": [],
+        "validation": {"status": "valid", "issues": []},
+    }
+
+
+def tsp_assignment_relaxation_objective(content: str) -> dict[str, Any]:
+    """Read the independently recorded assignment relaxation from a TSP artifact."""
+    try:
+        payload = json.loads(str(content or ""))
+    except json.JSONDecodeError as exc:
+        return {
+            "accepted": False,
+            "objective_value": None,
+            "cycle_count": 0,
+            "issues": [{"issue_type": "invalid_tsp_json", "message": str(exc)}],
+        }
+    cycles = payload.get("assignment_relaxation_cycles") or []
+    objective = payload.get("assignment_relaxation_objective")
+    accepted = (
+        payload.get("schema") == "orbit_tsp.v1"
+        and isinstance(objective, (int, float))
+        and isinstance(cycles, list)
+    )
+    return {
+        "accepted": accepted,
+        "objective_value": float(objective) if accepted else None,
+        "cycle_count": len(cycles) if isinstance(cycles, list) else 0,
+        "cycles": cycles if isinstance(cycles, list) else [],
+    }
+
+
+def select_solver_backend(
+    parsed: "ParsedLinearProgram",
+    *,
+    preferred: str | None = None,
+    exclude: set[str] | None = None,
+) -> str:
+    """Choose an installed LP/MILP backend without hiding capability gaps."""
+    excluded = exclude or set()
+    capabilities = available_solver_backends()
+    requested = str(preferred or "auto").strip().lower()
+    aliases = {
+        "highs": "highs_native",
+        "ortools": "ortools_linear",
+        "scipy": "scipy_milp" if any(parsed.integrality) else "scipy_linprog",
+    }
+    requested = aliases.get(requested, requested)
+    if requested != "auto":
+        capability = capabilities.get(requested)
+        if not capability:
+            raise ValueError(f"Unknown solver backend: {requested}")
+        if requested in excluded or not capability.get("available"):
+            raise RuntimeError(f"Requested solver backend is unavailable: {requested}")
+        return requested
+    order = (
+        ["highs_native", "ortools_linear", "scipy_milp", "gurobi"]
+        if any(parsed.integrality)
+        else ["highs_native", "scipy_linprog", "ortools_linear", "gurobi"]
+    )
+    for name in order:
+        if name not in excluded and capabilities.get(name, {}).get("available"):
+            return name
+    raise RuntimeError("No compatible LP/MILP solver backend is available")
 
 
 def _semantic_validation_result(issues: list[dict[str, Any]]) -> dict[str, Any]:
@@ -3688,6 +4333,96 @@ def validate_artifact_component_semantics(
                         }
                     )
 
+    return _semantic_validation_result(issues)
+
+
+def validate_artifact_source_semantics(
+    *,
+    problem_id: int,
+    content: str,
+    model_language: str,
+) -> dict[str, Any]:
+    """Apply conservative source-to-artifact checks that do not need an LLM."""
+    from . import api
+
+    problem = api.get_optimization_problem(problem_id) or {}
+    source_text = str(problem.get("source_text") or "")
+    if not source_text.strip():
+        return {"status": "valid", "issues": []}
+    try:
+        parsed = (
+            parse_mps_artifact(content)
+            if model_language.lower() == "mps"
+            else parse_lp_artifact(content)
+        )
+    except Exception as exc:
+        return _semantic_validation_result(
+            [
+                {
+                    "issue_type": "source_semantic_parse_error",
+                    "severity": "error",
+                    "message": f"Artifact could not be parsed for source checks: {exc}",
+                }
+            ]
+        )
+
+    issues: list[dict[str, Any]] = []
+    expected_direction = _objective_direction_hint({"natural_text": source_text})
+    if expected_direction and expected_direction != parsed.direction:
+        issues.append(
+            {
+                "issue_type": "source_objective_direction_mismatch",
+                "severity": "error",
+                "message": (
+                    f"Problem statement expects {expected_direction}, but the "
+                    f"artifact is {parsed.direction}."
+                ),
+            }
+        )
+
+    normalized_source = _canonical_line(source_text)
+    requires_all_integer = bool(
+        re.search(
+            r"\b(?:all|each)\b.{0,80}\b(?:variables?|quantities|shipments?|decisions?)\b.{0,40}\b(?:must be|are)\b.{0,20}\b(?:nonnegative\s+)?integers?\b",
+            normalized_source,
+        )
+        or re.search(r"所有.{0,30}(?:变量|数量).{0,20}整数", source_text)
+    )
+    requires_all_binary = bool(
+        re.search(
+            r"\b(?:all|each)\b.{0,80}\bvariables?\b.{0,40}\b(?:binary|0\s*[-/]\s*1)\b",
+            normalized_source,
+        )
+        or re.search(r"所有.{0,30}变量.{0,20}(?:二元|0\s*[-/]\s*1)", source_text)
+    )
+    if requires_all_integer and any(value != 1 for value in parsed.integrality):
+        issues.append(
+            {
+                "issue_type": "source_integrality_mismatch",
+                "severity": "error",
+                "message": (
+                    "Problem statement requires all decision quantities to be "
+                    "integer, but the artifact contains continuous variables."
+                ),
+            }
+        )
+    if requires_all_binary:
+        for index, integral in enumerate(parsed.integrality):
+            low, high = parsed.bounds[index]
+            if integral != 1 or not math.isclose(low or 0.0, 0.0) or not math.isclose(
+                high or 0.0, 1.0
+            ):
+                issues.append(
+                    {
+                        "issue_type": "source_binary_domain_mismatch",
+                        "severity": "error",
+                        "message": (
+                            "Problem statement requires binary variables, but the "
+                            "artifact contains a non-binary domain."
+                        ),
+                    }
+                )
+                break
     return _semantic_validation_result(issues)
 
 
@@ -4099,15 +4834,51 @@ def persist_lp_artifact(
 ) -> dict[str, Any]:
     from . import api
 
-    validation = validate_lp_artifact(content)
+    normalized_content, normalization = _normalize_lp_artifact_for_persistence(content)
+    syntax_validation = validate_lp_artifact(normalized_content)
+    component_semantics = {"status": "valid", "issues": []}
+    source_semantics = {"status": "valid", "issues": []}
+    if syntax_validation["status"] == "valid":
+        component_semantics = validate_artifact_component_semantics(
+            problem_id=problem_id,
+            content=normalized_content,
+            model_language="lp",
+            linked_component_ids=linked_component_ids,
+        )
+        source_semantics = validate_artifact_source_semantics(
+            problem_id=problem_id,
+            content=normalized_content,
+            model_language="lp",
+        )
+    semantic_issues = [
+        *(component_semantics.get("issues") or []),
+        *(source_semantics.get("issues") or []),
+    ]
+    validation = {
+        "status": (
+            "invalid"
+            if syntax_validation["status"] != "valid"
+            or any(issue.get("severity") == "error" for issue in semantic_issues)
+            else "valid"
+        ),
+        "issues": [*(syntax_validation.get("issues") or []), *semantic_issues],
+    }
+    parser_notes = {
+        "status": validation["status"],
+        "syntax_validation": syntax_validation,
+        "component_semantics": component_semantics,
+        "source_semantics": source_semantics,
+    }
+    if normalization:
+        parser_notes["normalization"] = normalization
     artifact_id = api.insert_optimization_artifact(
         problem_id=problem_id,
         topic_id=topic_id,
         artifact_type="lp_model",
         model_language="lp",
-        content=content,
+        content=normalized_content,
         parser_status=validation["status"],
-        parser_notes=json.dumps(validation, ensure_ascii=True, sort_keys=True),
+        parser_notes=json.dumps(parser_notes, ensure_ascii=True, sort_keys=True),
         linked_component_ids_json=json.dumps(
             linked_component_ids or [], ensure_ascii=True
         ),
@@ -4132,6 +4903,32 @@ def persist_lp_artifact(
         "validation": validation,
         "diagnostic_ids": diagnostic_ids,
     }
+
+
+def _normalize_lp_artifact_for_persistence(content: str) -> tuple[str, dict[str, Any]]:
+    """Trim common LLM LP artifact wrappers without weakening parser gates.
+
+    This intentionally does not remove preamble before Minimize/Maximize. It only
+    removes text after the first standalone End line, which is a common LLM
+    trailer pattern such as a Variables section after End.
+    """
+    raw = (content or "").strip()
+    normalization: dict[str, Any] = {}
+    fence = re.fullmatch(
+        r"```(?:lp|text)?\s*(.*?)\s*```",
+        raw,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if fence:
+        raw = fence.group(1).strip()
+        normalization["stripped_markdown_fence"] = True
+    lines = raw.splitlines()
+    for index, line in enumerate(lines):
+        if line.strip().lower() == "end" and any(item.strip() for item in lines[index + 1 :]):
+            raw = "\n".join(lines[: index + 1]).strip()
+            normalization["truncated_after_end"] = True
+            break
+    return raw, normalization
 
 
 def propagate_component_status_to_solver_evidence(
@@ -4754,6 +5551,441 @@ def _milp_solver_payload(parsed: ParsedLinearProgram) -> dict[str, Any]:
     }
 
 
+def _highs_native_solver_payload(
+    parsed: ParsedLinearProgram,
+    *,
+    content: str,
+    suffix: str = ".lp",
+) -> dict[str, Any]:
+    try:
+        from highspy import Highs
+    except ImportError as exc:
+        return {
+            "status": "solver_unavailable",
+            "stdout": "",
+            "stderr": str(exc),
+            "objective_value": None,
+            "variable_values": {},
+        }
+    path = ""
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            suffix=suffix,
+            delete=False,
+        ) as handle:
+            handle.write(content)
+            path = handle.name
+        solver = Highs()
+        solver.setOptionValue("output_flag", False)
+        solver.readModel(path)
+        solver.run()
+        raw_status = solver.getModelStatus()
+        status_text = str(solver.modelStatusToString(raw_status)).casefold()
+        if "optimal" in status_text:
+            status = "optimal"
+        elif "infeasible" in status_text:
+            status = "solver_infeasible"
+        elif "unbounded" in status_text:
+            status = "solver_unbounded"
+        elif "time" in status_text or "iteration" in status_text:
+            status = "solver_timeout"
+        else:
+            status = "solver_failed"
+        objective_value = None
+        variable_values: dict[str, float] = {}
+        if status == "optimal":
+            solution = solver.getSolution()
+            model = solver.getLp()
+            names = list(getattr(model, "col_names_", []) or parsed.variables)
+            values = list(getattr(solution, "col_value", []) or [])
+            variable_values = {
+                str(name): float(value) for name, value in zip(names, values)
+            }
+            objective_value = float(solver.getObjectiveValue())
+        return {
+            "status": status,
+            "stdout": status_text,
+            "stderr": "",
+            "objective_value": objective_value,
+            "variable_values": variable_values,
+        }
+    except Exception as exc:
+        return {
+            "status": "solver_failed",
+            "stdout": "",
+            "stderr": f"{type(exc).__name__}: {exc}",
+            "objective_value": None,
+            "variable_values": {},
+        }
+    finally:
+        if path:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+
+def _ortools_solver_payload(parsed: ParsedLinearProgram) -> dict[str, Any]:
+    try:
+        from ortools.linear_solver import pywraplp
+    except ImportError as exc:
+        return {
+            "status": "solver_unavailable",
+            "stdout": "",
+            "stderr": str(exc),
+            "objective_value": None,
+            "variable_values": {},
+        }
+    engine = "SCIP" if any(parsed.integrality) else "GLOP"
+    solver = pywraplp.Solver.CreateSolver(engine)
+    if solver is None:
+        return {
+            "status": "solver_unavailable",
+            "stdout": "",
+            "stderr": f"OR-Tools backend {engine} is unavailable",
+            "objective_value": None,
+            "variable_values": {},
+        }
+    variables = []
+    infinity = solver.infinity()
+    for index, name in enumerate(parsed.variables):
+        low, high = parsed.bounds[index]
+        lb = -infinity if low is None else float(low)
+        ub = infinity if high is None else float(high)
+        if parsed.integrality[index]:
+            variable = solver.IntVar(lb, ub, name)
+        else:
+            variable = solver.NumVar(lb, ub, name)
+        variables.append(variable)
+    objective = solver.Objective()
+    for variable, coefficient in zip(variables, parsed.objective):
+        objective.SetCoefficient(variable, float(coefficient))
+    if parsed.direction == "maximize":
+        objective.SetMaximization()
+    else:
+        objective.SetMinimization()
+    for row in parsed.constraints:
+        operator = row["operator"]
+        rhs = float(row["rhs"])
+        if operator == "<=":
+            constraint = solver.RowConstraint(-infinity, rhs, "")
+        elif operator == ">=":
+            constraint = solver.RowConstraint(rhs, infinity, "")
+        else:
+            constraint = solver.RowConstraint(rhs, rhs, "")
+        for index, name in enumerate(parsed.variables):
+            coefficient = float((row.get("coeffs") or {}).get(name, 0.0))
+            if not math.isclose(coefficient, 0.0, abs_tol=1e-15):
+                constraint.SetCoefficient(variables[index], coefficient)
+    raw_status = solver.Solve()
+    status_map = {
+        pywraplp.Solver.OPTIMAL: "optimal",
+        pywraplp.Solver.FEASIBLE: "solver_timeout",
+        pywraplp.Solver.INFEASIBLE: "solver_infeasible",
+        pywraplp.Solver.UNBOUNDED: "solver_unbounded",
+        pywraplp.Solver.ABNORMAL: "solver_failed",
+        pywraplp.Solver.NOT_SOLVED: "solver_failed",
+    }
+    status = status_map.get(raw_status, "solver_failed")
+    return {
+        "status": status,
+        "stdout": f"OR-Tools {engine} status={raw_status}",
+        "stderr": "",
+        "objective_value": float(objective.Value()) if status == "optimal" else None,
+        "variable_values": (
+            {name: float(variable.solution_value()) for name, variable in zip(parsed.variables, variables)}
+            if status == "optimal"
+            else {}
+        ),
+    }
+
+
+def _gurobi_solver_payload(
+    parsed: ParsedLinearProgram,
+    *,
+    content: str,
+    suffix: str = ".lp",
+) -> dict[str, Any]:
+    try:
+        import gurobipy as gp
+    except ImportError as exc:
+        return {
+            "status": "solver_unavailable",
+            "stdout": "",
+            "stderr": str(exc),
+            "objective_value": None,
+            "variable_values": {},
+        }
+    path = ""
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            suffix=suffix,
+            delete=False,
+        ) as handle:
+            handle.write(content)
+            path = handle.name
+        model = gp.read(path)
+        model.Params.OutputFlag = 0
+        model.optimize()
+        status_map = {
+            gp.GRB.OPTIMAL: "optimal",
+            gp.GRB.INFEASIBLE: "solver_infeasible",
+            gp.GRB.UNBOUNDED: "solver_unbounded",
+            gp.GRB.INF_OR_UNBD: "solver_infeasible",
+            gp.GRB.TIME_LIMIT: "solver_timeout",
+        }
+        status = status_map.get(model.Status, "solver_failed")
+        diagnostics: dict[str, Any] = {}
+        if status == "solver_infeasible":
+            model.computeIIS()
+            diagnostics["iis_constraints"] = [
+                constraint.ConstrName for constraint in model.getConstrs() if constraint.IISConstr
+            ]
+            try:
+                relaxed = model.copy()
+                relaxed.feasRelaxS(0, False, False, True)
+                relaxed.Params.OutputFlag = 0
+                relaxed.optimize()
+                diagnostics["feas_relax"] = {
+                    "status": int(relaxed.Status),
+                    "objective_value": (
+                        float(relaxed.ObjVal)
+                        if relaxed.Status == gp.GRB.OPTIMAL
+                        else None
+                    ),
+                }
+            except gp.GurobiError as exc:
+                diagnostics["feas_relax_error"] = str(exc)
+        elif status == "optimal" and not any(parsed.integrality):
+            try:
+                diagnostics["objective_sensitivity"] = {
+                    variable.VarName: {
+                        "low": float(variable.SAObjLow),
+                        "high": float(variable.SAObjUp),
+                    }
+                    for variable in model.getVars()
+                }
+                diagnostics["rhs_sensitivity"] = {
+                    constraint.ConstrName: {
+                        "low": float(constraint.SARHSLow),
+                        "high": float(constraint.SARHSUp),
+                    }
+                    for constraint in model.getConstrs()
+                }
+            except gp.GurobiError as exc:
+                diagnostics["sensitivity_error"] = str(exc)
+        return {
+            "status": status,
+            "stdout": _json_safe({"gurobi_status": int(model.Status), **diagnostics}),
+            "stderr": "",
+            "objective_value": float(model.ObjVal) if status == "optimal" else None,
+            "variable_values": (
+                {variable.VarName: float(variable.X) for variable in model.getVars()}
+                if status == "optimal"
+                else {}
+            ),
+            "diagnostics": diagnostics,
+        }
+    except Exception as exc:
+        return {
+            "status": "solver_failed",
+            "stdout": "",
+            "stderr": f"{type(exc).__name__}: {exc}",
+            "objective_value": None,
+            "variable_values": {},
+        }
+    finally:
+        if path:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+
+def _json_safe(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=True, sort_keys=True, default=str)
+
+
+def _feasibility_program(
+    parsed: ParsedLinearProgram,
+    constraints: tuple[dict[str, Any], ...] | None = None,
+) -> ParsedLinearProgram:
+    return ParsedLinearProgram(
+        "minimize",
+        parsed.variables,
+        tuple(0.0 for _ in parsed.variables),
+        constraints if constraints is not None else parsed.constraints,
+        parsed.bounds,
+        parsed.integrality,
+    )
+
+
+def diagnose_infeasible_program(
+    parsed: ParsedLinearProgram,
+    *,
+    max_conflict_constraints: int = 30,
+) -> dict[str, Any]:
+    """Return a bounded deletion-filter conflict set and feasibility relaxation."""
+    conflict_indices: list[int] = []
+    if len(parsed.constraints) <= max_conflict_constraints:
+        active = list(range(len(parsed.constraints)))
+        for index in list(active):
+            trial = [item for item in active if item != index]
+            trial_constraints = tuple(parsed.constraints[item] for item in trial)
+            payload = _milp_solver_payload(_feasibility_program(parsed, trial_constraints))
+            if payload.get("status") == "solver_infeasible":
+                active = trial
+        conflict_indices = active
+
+    try:
+        from scipy.optimize import Bounds, LinearConstraint, milp
+    except ImportError:
+        relaxation = {"status": "solver_unavailable", "violations": []}
+    else:
+        variable_count = len(parsed.variables)
+        constraint_count = len(parsed.constraints)
+        objective = [0.0] * variable_count + [1.0] * (2 * constraint_count)
+        rows: list[list[float]] = []
+        lower: list[float] = []
+        upper: list[float] = []
+        for index, constraint in enumerate(parsed.constraints):
+            row = [float((constraint.get("coeffs") or {}).get(name, 0.0)) for name in parsed.variables]
+            row.extend([0.0] * (2 * constraint_count))
+            row[variable_count + 2 * index] = -1.0
+            row[variable_count + 2 * index + 1] = 1.0
+            rhs = float(constraint.get("rhs") or 0.0)
+            if constraint["operator"] == "<=":
+                rows.append(row)
+                lower.append(-math.inf)
+                upper.append(rhs)
+            elif constraint["operator"] == ">=":
+                rows.append(row)
+                lower.append(rhs)
+                upper.append(math.inf)
+            else:
+                rows.append(row)
+                lower.append(rhs)
+                upper.append(rhs)
+        lows = [(-math.inf if low is None else float(low)) for low, _ in parsed.bounds]
+        highs = [(math.inf if high is None else float(high)) for _, high in parsed.bounds]
+        lows.extend([0.0] * (2 * constraint_count))
+        highs.extend([math.inf] * (2 * constraint_count))
+        result = milp(
+            objective,
+            integrality=list(parsed.integrality) + [0] * (2 * constraint_count),
+            bounds=Bounds(lows, highs),
+            constraints=LinearConstraint(rows, lower, upper) if rows else None,
+        )
+        violations: list[dict[str, Any]] = []
+        if result.success:
+            for index, constraint in enumerate(parsed.constraints):
+                negative = float(result.x[variable_count + 2 * index])
+                positive = float(result.x[variable_count + 2 * index + 1])
+                amount = negative + positive
+                if amount > 1e-8:
+                    violations.append(
+                        {
+                            "constraint_index": index,
+                            "constraint": constraint.get("raw") or constraint,
+                            "relaxation": amount,
+                        }
+                    )
+            violations.sort(key=lambda item: float(item["relaxation"]), reverse=True)
+        relaxation = {
+            "status": "optimal" if result.success else "solver_failed",
+            "minimum_total_relaxation": float(result.fun) if result.success else None,
+            "violations": violations[:50],
+        }
+    return {
+        "conflict_constraint_indices": conflict_indices,
+        "conflict_constraints": [
+            parsed.constraints[index].get("raw") or parsed.constraints[index]
+            for index in conflict_indices
+        ],
+        "feasibility_relaxation": relaxation,
+    }
+
+
+def independently_resolve_lp(
+    content: str,
+    *,
+    primary_backend: str,
+    expected_status: str,
+    expected_objective: float | None,
+    tolerance: float = 1e-7,
+) -> dict[str, Any]:
+    """Re-solve an LP/MILP with a different installed backend when possible."""
+    parsed = parse_lp_artifact(content)
+    excluded = {primary_backend}
+    attempts: list[dict[str, Any]] = []
+    payload: dict[str, Any] | None = None
+    backend: str | None = None
+    for _ in range(len(available_solver_backends())):
+        try:
+            backend = select_solver_backend(parsed, exclude=excluded)
+        except RuntimeError:
+            break
+        if backend == "scipy_linprog":
+            candidate = _linprog_solver_payload(parsed)
+        elif backend == "scipy_milp":
+            candidate = _milp_solver_payload(parsed)
+        elif backend == "highs_native":
+            candidate = _highs_native_solver_payload(parsed, content=content)
+        elif backend == "ortools_linear":
+            candidate = _ortools_solver_payload(parsed)
+        elif backend == "gurobi":
+            candidate = _gurobi_solver_payload(parsed, content=content)
+        else:
+            excluded.add(backend)
+            continue
+        attempts.append(
+            {
+                "backend": backend,
+                "status": candidate.get("status"),
+                "message": candidate.get("stderr") or "",
+            }
+        )
+        if candidate.get("status") not in {
+            "solver_failed",
+            "solver_unavailable",
+            "solver_parse_error",
+        }:
+            payload = candidate
+            break
+        excluded.add(backend)
+    if payload is None or backend is None:
+        return {
+            "status": "skipped",
+            "checker_type": "independent_solver",
+            "backend": None,
+            "attempts": attempts,
+            "message": "No executable independent solver backend is available.",
+        }
+    status_matches = payload.get("status") == expected_status
+    objective_gap = None
+    objective_matches = True
+    if expected_status == "optimal":
+        if expected_objective is None or payload.get("objective_value") is None:
+            objective_matches = False
+        else:
+            objective_gap = abs(float(expected_objective) - float(payload["objective_value"]))
+            objective_matches = objective_gap <= tolerance
+    return {
+        "status": "passed" if status_matches and objective_matches else "failed",
+        "checker_type": "independent_solver",
+        "backend": backend,
+        "observed_status": payload.get("status"),
+        "observed_objective": payload.get("objective_value"),
+        "objective_gap": objective_gap,
+        "attempts": attempts,
+        "message": payload.get("stderr") or payload.get("stdout") or "",
+    }
+
+
 def solve_lp_artifact(
     *,
     topic_id: int,
@@ -4767,6 +5999,8 @@ def solve_lp_artifact(
 
     validation = validate_lp_artifact(content)
     code_evidence_id = None
+    payload: dict[str, Any] = {}
+    elapsed_time_s: float | None = None
     if validation["status"] != "valid":
         status = "invalid_artifact_syntax"
         stdout = ""
@@ -4776,6 +6010,9 @@ def solve_lp_artifact(
     else:
         try:
             parsed = parse_lp_artifact(content)
+            if solver_backend == "auto":
+                solver_backend = select_solver_backend(parsed)
+            started = time.monotonic()
             if solver_backend == "scipy_linprog":
                 if any(parsed.integrality):
                     raise NotImplementedError(
@@ -4784,25 +6021,37 @@ def solve_lp_artifact(
                 payload = _linprog_solver_payload(parsed)
             elif solver_backend == "scipy_milp":
                 payload = _milp_solver_payload(parsed)
+            elif solver_backend == "highs_native":
+                payload = _highs_native_solver_payload(parsed, content=content)
+            elif solver_backend == "ortools_linear":
+                payload = _ortools_solver_payload(parsed)
+            elif solver_backend == "gurobi":
+                payload = _gurobi_solver_payload(parsed, content=content)
             else:
                 raise NotImplementedError(f"Unsupported solver backend: {solver_backend}")
+            elapsed_time_s = time.monotonic() - started
             status = payload["status"]
             stdout = payload["stdout"]
             stderr = payload["stderr"]
             objective_value = payload["objective_value"]
             variable_values = payload["variable_values"]
         except NotImplementedError as exc:
+            elapsed_time_s = None
             status = "unsupported_model_class"
             stdout = ""
             stderr = str(exc)
             objective_value = None
             variable_values = {}
         except Exception as exc:
+            elapsed_time_s = None
             status = "solver_parse_error"
             stdout = ""
             stderr = str(exc)
             objective_value = None
             variable_values = {}
+
+    if validation["status"] != "valid":
+        elapsed_time_s = None
 
     if persist_code_evidence:
         code_evidence_id = api.insert_code_evidence(
@@ -4830,11 +6079,15 @@ def solve_lp_artifact(
         stdout=stdout,
         stderr=stderr,
         error_trace=stderr if status != "optimal" else None,
+        elapsed_time_s=elapsed_time_s,
         code_evidence_id=code_evidence_id,
     )
     diagnostic_id = None
+    diagnostic_details: dict[str, Any] = {}
     diagnostic_type = classify_solver_failure(status, stdout=stdout, stderr=stderr)
     if diagnostic_type != "none":
+        if status == "solver_infeasible" and validation["status"] == "valid":
+            diagnostic_details = diagnose_infeasible_program(parse_lp_artifact(content))
         diagnostic_id = api.insert_model_diagnostic(
             problem_id=problem_id,
             topic_id=topic_id,
@@ -4842,7 +6095,13 @@ def solve_lp_artifact(
             solver_run_id=solver_run_id,
             diagnostic_type=diagnostic_type,
             severity="error" if status != "solver_unavailable" else "warning",
-            message=stderr or stdout or status,
+            message=(
+                "Solver reported infeasibility; deterministic conflict and "
+                "feasibility-relaxation diagnostics are attached."
+                if diagnostic_details
+                else stderr or stdout or status
+            ),
+            details_json=_json_safe(diagnostic_details) if diagnostic_details else None,
         )
     return {
         "solver_run_id": solver_run_id,
@@ -4851,6 +6110,11 @@ def solve_lp_artifact(
         "status": status,
         "objective_value": objective_value,
         "variable_values": variable_values,
+        "elapsed_time_s": elapsed_time_s,
+        "diagnostics": payload.get("diagnostics", {}) if validation["status"] == "valid" else {},
+        "diagnostic_details": diagnostic_details,
+        "stdout": stdout,
+        "stderr": stderr,
     }
 
 
@@ -4887,6 +6151,25 @@ def solve_mps_artifact(
                 payload = _milp_solver_payload(parsed)
             else:
                 payload = _linprog_solver_payload(parsed)
+            status = payload["status"]
+            stdout = payload["stdout"]
+            stderr = payload["stderr"]
+            objective_value = payload["objective_value"]
+            variable_values = payload["variable_values"]
+        except Exception as exc:
+            status = "solver_parse_error"
+            stdout = ""
+            stderr = str(exc)
+            objective_value = None
+            variable_values = {}
+    elif solver_backend in {"highs_native", "gurobi"}:
+        try:
+            parsed = parse_mps_artifact(content)
+            payload = (
+                _highs_native_solver_payload(parsed, content=content, suffix=".mps")
+                if solver_backend == "highs_native"
+                else _gurobi_solver_payload(parsed, content=content, suffix=".mps")
+            )
             status = payload["status"]
             stdout = payload["stdout"]
             stderr = payload["stderr"]
@@ -4952,6 +6235,589 @@ def solve_mps_artifact(
     }
 
 
+def _structured_json_payload(content: str, schema: str) -> dict[str, Any]:
+    try:
+        payload = json.loads(content)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Invalid JSON artifact: {exc.msg}") from exc
+    if not isinstance(payload, dict) or payload.get("schema") != schema:
+        raise ValueError(f"Artifact must use schema {schema}")
+    return payload
+
+
+def _persist_structured_solver_payload(
+    *,
+    topic_id: int,
+    problem_id: int,
+    artifact_id: int,
+    content: str,
+    solver_backend: str,
+    payload: dict[str, Any],
+    persist_code_evidence: bool,
+) -> dict[str, Any]:
+    from . import api
+
+    status = str(payload.get("status") or "solver_failed")
+    stdout = _json_safe(payload.get("diagnostics") or {})
+    stderr = str(payload.get("stderr") or "")
+    objective_value = payload.get("objective_value")
+    variable_values = payload.get("variable_values") or {}
+    code_evidence_id = None
+    if persist_code_evidence:
+        code_evidence_id = api.insert_code_evidence(
+            topic_id,
+            None,
+            hypothesis=f"Solve structured artifact O{artifact_id} with {solver_backend}",
+            source_code=content,
+            stdout=stdout,
+            stderr=stderr,
+            exit_code=0 if status == "optimal" else 1,
+            execution_time_s=payload.get("elapsed_time_s"),
+            iterations=1,
+            success=status == "optimal",
+            requesting_role="or_solver",
+            summary=f"Structured solver status: {status}",
+        )
+    solver_run_id = api.insert_solver_run(
+        artifact_id=artifact_id,
+        problem_id=problem_id,
+        topic_id=topic_id,
+        solver_backend=solver_backend,
+        status=status,
+        objective_value=objective_value,
+        variable_values_json=_json_safe(variable_values),
+        stdout=stdout,
+        stderr=stderr,
+        error_trace=stderr if status != "optimal" else None,
+        elapsed_time_s=payload.get("elapsed_time_s"),
+        code_evidence_id=code_evidence_id,
+    )
+    diagnostic_id = None
+    if status != "optimal":
+        diagnostic_type = classify_solver_failure(status, stdout=stdout, stderr=stderr)
+        diagnostic_id = api.insert_model_diagnostic(
+            problem_id=problem_id,
+            topic_id=topic_id,
+            artifact_id=artifact_id,
+            solver_run_id=solver_run_id,
+            diagnostic_type=(
+                diagnostic_type if diagnostic_type != "none" else "structured_solver_failed"
+            ),
+            severity="warning" if status in {"unsupported_model_class", "solver_unavailable"} else "error",
+            message=stderr or stdout or status,
+            details_json=_json_safe(payload.get("diagnostics") or {}),
+        )
+    return {
+        "solver_run_id": solver_run_id,
+        "code_evidence_id": code_evidence_id,
+        "diagnostic_id": diagnostic_id,
+        "status": status,
+        "objective_value": objective_value,
+        "variable_values": variable_values,
+        "elapsed_time_s": payload.get("elapsed_time_s"),
+        "diagnostics": payload.get("diagnostics") or {},
+        "stderr": stderr,
+    }
+
+
+def _linear_terms(specification: Any) -> dict[str, float]:
+    if isinstance(specification, dict):
+        return {str(name): float(value) for name, value in specification.items()}
+    if isinstance(specification, list):
+        return {
+            str(item["variable"]): float(item.get("coefficient") or 0.0)
+            for item in specification
+            if isinstance(item, dict) and item.get("variable")
+        }
+    raise ValueError("Linear terms must be an object or term list")
+
+
+def _cp_sat_solver_payload(content: str) -> dict[str, Any]:
+    started = time.monotonic()
+    try:
+        model_ir = _structured_json_payload(content, "orbit_cp_sat.v1")
+        from ortools.sat.python import cp_model
+    except ImportError:
+        return {
+            "status": "solver_unavailable",
+            "stderr": "OR-Tools is not installed; cp_sat_json cannot be executed.",
+            "objective_value": None,
+            "variable_values": {},
+            "elapsed_time_s": time.monotonic() - started,
+        }
+    except ValueError as exc:
+        return {
+            "status": "invalid_artifact_syntax",
+            "stderr": str(exc),
+            "objective_value": None,
+            "variable_values": {},
+            "elapsed_time_s": time.monotonic() - started,
+        }
+    try:
+        model = cp_model.CpModel()
+        variables: dict[str, Any] = {}
+        for item in model_ir.get("variables") or []:
+            name = str(item.get("name") or "").strip()
+            if not name or name in variables:
+                raise ValueError("CP-SAT variables need unique nonempty names")
+            domain = str(item.get("domain") or "integer").casefold()
+            if domain == "binary":
+                variables[name] = model.new_bool_var(name)
+            elif domain == "integer":
+                variables[name] = model.new_int_var(
+                    int(item.get("lower", 0)), int(item.get("upper", 10**9)), name
+                )
+            else:
+                raise ValueError("CP-SAT supports only binary and integer variables")
+        for constraint in model_ir.get("constraints") or []:
+            terms = _linear_terms(constraint.get("terms") or {})
+            expression = sum(int(coefficient) * variables[name] for name, coefficient in terms.items())
+            rhs = int(constraint.get("rhs") or 0)
+            sense = constraint.get("sense")
+            if sense == "<=":
+                model.add(expression <= rhs)
+            elif sense == ">=":
+                model.add(expression >= rhs)
+            elif sense == "=":
+                model.add(expression == rhs)
+            else:
+                raise ValueError(f"Unknown CP-SAT constraint sense: {sense}")
+        objective = model_ir.get("objective") or {}
+        objective_expression = sum(
+            int(coefficient) * variables[name]
+            for name, coefficient in _linear_terms(objective.get("terms") or {}).items()
+        )
+        if str(objective.get("sense") or "minimize").casefold() == "maximize":
+            model.maximize(objective_expression)
+        else:
+            model.minimize(objective_expression)
+        solver = cp_model.CpSolver()
+        solver.parameters.max_time_in_seconds = min(300.0, float(model_ir.get("max_time_s") or 60.0))
+        result = solver.solve(model)
+        status_map = {
+            cp_model.OPTIMAL: "optimal",
+            cp_model.FEASIBLE: "feasible_not_proven_optimal",
+            cp_model.INFEASIBLE: "solver_infeasible",
+            cp_model.MODEL_INVALID: "invalid_artifact_syntax",
+            cp_model.UNKNOWN: "solver_failed",
+        }
+        status = status_map.get(result, "solver_failed")
+        return {
+            "status": status,
+            "stderr": "",
+            "objective_value": float(solver.objective_value) if status in {"optimal", "feasible_not_proven_optimal"} else None,
+            "variable_values": (
+                {name: int(solver.value(variable)) for name, variable in variables.items()}
+                if status in {"optimal", "feasible_not_proven_optimal"}
+                else {}
+            ),
+            "elapsed_time_s": time.monotonic() - started,
+            "diagnostics": {
+                "best_bound": float(solver.best_objective_bound),
+                "wall_time": float(solver.wall_time),
+            },
+        }
+    except (KeyError, TypeError, ValueError) as exc:
+        return {
+            "status": "invalid_artifact_syntax",
+            "stderr": str(exc),
+            "objective_value": None,
+            "variable_values": {},
+            "elapsed_time_s": time.monotonic() - started,
+        }
+
+
+def _routing_solver_payload(content: str) -> dict[str, Any]:
+    started = time.monotonic()
+    try:
+        model_ir = _structured_json_payload(content, "orbit_routing.v1")
+        from ortools.constraint_solver import pywrapcp, routing_enums_pb2
+    except ImportError:
+        return {
+            "status": "solver_unavailable",
+            "stderr": "OR-Tools is not installed; routing_json cannot be executed.",
+            "objective_value": None,
+            "variable_values": {},
+            "elapsed_time_s": time.monotonic() - started,
+        }
+    except ValueError as exc:
+        return {
+            "status": "invalid_artifact_syntax",
+            "stderr": str(exc),
+            "objective_value": None,
+            "variable_values": {},
+            "elapsed_time_s": time.monotonic() - started,
+        }
+    try:
+        matrix = model_ir.get("distance_matrix") or []
+        size = len(matrix)
+        if size < 2 or any(len(row) != size for row in matrix):
+            raise ValueError("distance_matrix must be a square matrix with at least two nodes")
+        if any(float(value) < 0 or int(value) != float(value) for row in matrix for value in row):
+            raise ValueError("OR-Tools routing distances must be nonnegative integers")
+        vehicle_count = int(model_ir.get("vehicle_count") or 1)
+        depot = int(model_ir.get("depot") or 0)
+        manager = pywrapcp.RoutingIndexManager(size, vehicle_count, depot)
+        routing = pywrapcp.RoutingModel(manager)
+
+        def distance(from_index: int, to_index: int) -> int:
+            return int(matrix[manager.IndexToNode(from_index)][manager.IndexToNode(to_index)])
+
+        transit_index = routing.RegisterTransitCallback(distance)
+        routing.SetArcCostEvaluatorOfAllVehicles(transit_index)
+        demands = model_ir.get("demands")
+        capacities = model_ir.get("vehicle_capacities")
+        if demands is not None or capacities is not None:
+            if not isinstance(demands, list) or len(demands) != size:
+                raise ValueError("demands must have one value per node")
+            if not isinstance(capacities, list) or len(capacities) != vehicle_count:
+                raise ValueError("vehicle_capacities must have one value per vehicle")
+
+            def demand(index: int) -> int:
+                return int(demands[manager.IndexToNode(index)])
+
+            demand_index = routing.RegisterUnaryTransitCallback(demand)
+            routing.AddDimensionWithVehicleCapacity(
+                demand_index, 0, [int(value) for value in capacities], True, "Capacity"
+            )
+        search = pywrapcp.DefaultRoutingSearchParameters()
+        search.first_solution_strategy = routing_enums_pb2.FirstSolutionStrategy.PATH_CHEAPEST_ARC
+        search.time_limit.seconds = min(300, int(model_ir.get("max_time_s") or 60))
+        solution = routing.SolveWithParameters(search)
+        if solution is None:
+            return {
+                "status": "solver_infeasible",
+                "stderr": "No feasible routing solution was found.",
+                "objective_value": None,
+                "variable_values": {},
+                "elapsed_time_s": time.monotonic() - started,
+            }
+        routes: dict[str, list[int]] = {}
+        for vehicle in range(vehicle_count):
+            index = routing.Start(vehicle)
+            route: list[int] = []
+            while not routing.IsEnd(index):
+                route.append(manager.IndexToNode(index))
+                index = solution.Value(routing.NextVar(index))
+            route.append(manager.IndexToNode(index))
+            routes[f"vehicle_{vehicle}"] = route
+        return {
+            "status": "optimal",
+            "stderr": "",
+            "objective_value": float(solution.ObjectiveValue()),
+            "variable_values": routes,
+            "elapsed_time_s": time.monotonic() - started,
+            "diagnostics": {"route_count": vehicle_count, "node_count": size},
+        }
+    except (KeyError, TypeError, ValueError) as exc:
+        return {
+            "status": "invalid_artifact_syntax",
+            "stderr": str(exc),
+            "objective_value": None,
+            "variable_values": {},
+            "elapsed_time_s": time.monotonic() - started,
+        }
+
+
+def _gurobi_quadratic_solver_payload(content: str) -> dict[str, Any]:
+    started = time.monotonic()
+    try:
+        model_ir = _structured_json_payload(content, "orbit_quadratic_model_ir.v1")
+        import gurobipy as gp
+    except ImportError:
+        return {
+            "status": "solver_unavailable",
+            "stderr": "gurobipy is not installed; quadratic_ir cannot use Gurobi.",
+            "objective_value": None,
+            "variable_values": {},
+            "elapsed_time_s": time.monotonic() - started,
+        }
+    except ValueError as exc:
+        return {
+            "status": "invalid_artifact_syntax",
+            "stderr": str(exc),
+            "objective_value": None,
+            "variable_values": {},
+            "elapsed_time_s": time.monotonic() - started,
+        }
+    try:
+        model = gp.Model("orbit_quadratic")
+        model.Params.OutputFlag = 0
+        variables: dict[str, Any] = {}
+        type_map = {
+            "continuous": gp.GRB.CONTINUOUS,
+            "integer": gp.GRB.INTEGER,
+            "binary": gp.GRB.BINARY,
+        }
+        for item in model_ir.get("variables") or []:
+            name = str(item.get("name") or "").strip()
+            domain = str(item.get("domain") or "continuous").casefold()
+            if not name or name in variables or domain not in type_map:
+                raise ValueError("Quadratic variables need unique names and valid domains")
+            variables[name] = model.addVar(
+                lb=-gp.GRB.INFINITY if item.get("lower") is None else float(item["lower"]),
+                ub=gp.GRB.INFINITY if item.get("upper") is None else float(item["upper"]),
+                vtype=type_map[domain],
+                name=name,
+            )
+        model.update()
+
+        def expression(specification: dict[str, Any]) -> Any:
+            result = gp.QuadExpr()
+            result.addConstant(float(specification.get("constant") or 0.0))
+            for name, coefficient in _linear_terms(specification.get("linear") or {}).items():
+                result.add(float(coefficient) * variables[name])
+            for term in specification.get("quadratic") or []:
+                left = variables[str(term["left"])]
+                right = variables[str(term.get("right") or term["left"])]
+                result.add(float(term.get("coefficient") or 0.0) * left * right)
+            return result
+
+        objective = model_ir.get("objective") or {}
+        model.setObjective(
+            expression(objective),
+            gp.GRB.MAXIMIZE
+            if str(objective.get("sense") or "minimize").casefold() == "maximize"
+            else gp.GRB.MINIMIZE,
+        )
+        for index, row in enumerate(model_ir.get("constraints") or []):
+            lhs = expression(row)
+            rhs = float(row.get("rhs") or 0.0)
+            name = str(row.get("name") or f"q{index + 1}")
+            if row.get("sense") == "<=":
+                model.addQConstr(lhs <= rhs, name=name)
+            elif row.get("sense") == ">=":
+                model.addQConstr(lhs >= rhs, name=name)
+            elif row.get("sense") == "=":
+                model.addQConstr(lhs == rhs, name=name)
+            else:
+                raise ValueError(f"Unknown quadratic constraint sense: {row.get('sense')}")
+        model.optimize()
+        status_map = {
+            gp.GRB.OPTIMAL: "optimal",
+            gp.GRB.INFEASIBLE: "solver_infeasible",
+            gp.GRB.UNBOUNDED: "solver_unbounded",
+            gp.GRB.INF_OR_UNBD: "solver_infeasible",
+            gp.GRB.TIME_LIMIT: "solver_timeout",
+        }
+        status = status_map.get(model.Status, "solver_failed")
+        diagnostics: dict[str, Any] = {"gurobi_status": int(model.Status)}
+        if status == "solver_infeasible":
+            try:
+                model.computeIIS()
+                diagnostics["iis_linear_constraints"] = [
+                    row.ConstrName for row in model.getConstrs() if row.IISConstr
+                ]
+                diagnostics["iis_quadratic_constraints"] = [
+                    row.QCName for row in model.getQConstrs() if row.IISQConstr
+                ]
+            except gp.GurobiError as exc:
+                diagnostics["iis_error"] = str(exc)
+        return {
+            "status": status,
+            "stderr": "",
+            "objective_value": float(model.ObjVal) if status == "optimal" else None,
+            "variable_values": (
+                {name: float(variable.X) for name, variable in variables.items()}
+                if status == "optimal"
+                else {}
+            ),
+            "elapsed_time_s": time.monotonic() - started,
+            "diagnostics": diagnostics,
+        }
+    except Exception as exc:
+        return {
+            "status": "solver_unavailable" if "license" in str(exc).casefold() else "solver_failed",
+            "stderr": f"{type(exc).__name__}: {exc}",
+            "objective_value": None,
+            "variable_values": {},
+            "elapsed_time_s": time.monotonic() - started,
+        }
+
+
+def _quadratic_solver_payload(content: str) -> dict[str, Any]:
+    started = time.monotonic()
+    try:
+        model_ir = _structured_json_payload(content, "orbit_quadratic_model_ir.v1")
+        import numpy as np
+        from scipy.optimize import minimize
+    except ImportError:
+        return {
+            "status": "solver_unavailable",
+            "stderr": "SciPy is not installed; quadratic_ir cannot be executed.",
+            "objective_value": None,
+            "variable_values": {},
+            "elapsed_time_s": time.monotonic() - started,
+        }
+    except ValueError as exc:
+        return {
+            "status": "invalid_artifact_syntax",
+            "stderr": str(exc),
+            "objective_value": None,
+            "variable_values": {},
+            "elapsed_time_s": time.monotonic() - started,
+        }
+    try:
+        variable_rows = model_ir.get("variables") or []
+        names = [str(item.get("name") or "").strip() for item in variable_rows]
+        if not names or any(not name for name in names) or len(set(names)) != len(names):
+            raise ValueError("Quadratic IR needs unique nonempty variable names")
+        if any(str(item.get("domain") or "continuous").casefold() != "continuous" for item in variable_rows):
+            raise ValueError("quadratic_ir currently supports continuous variables only")
+        positions = {name: index for index, name in enumerate(names)}
+        count = len(names)
+
+        def quadratic_matrix(terms: Any) -> Any:
+            matrix = np.zeros((count, count), dtype=float)
+            for term in terms or []:
+                left = positions[str(term["left"])]
+                right = positions[str(term.get("right") or term["left"])]
+                coefficient = float(term.get("coefficient") or 0.0)
+                if left == right:
+                    matrix[left, right] += 2.0 * coefficient
+                else:
+                    matrix[left, right] += coefficient
+                    matrix[right, left] += coefficient
+            return matrix
+
+        objective = model_ir.get("objective") or {}
+        linear = np.array([_linear_terms(objective.get("linear") or {}).get(name, 0.0) for name in names], dtype=float)
+        hessian = quadratic_matrix(objective.get("quadratic") or [])
+        constant = float(objective.get("constant") or 0.0)
+        direction = str(objective.get("sense") or "minimize").casefold()
+        sign = -1.0 if direction == "maximize" else 1.0
+        signed_eigenvalues = np.linalg.eigvalsh(sign * hessian)
+        if float(signed_eigenvalues.min(initial=0.0)) < -1e-9:
+            raise ValueError("Quadratic objective is not convex in the requested direction")
+
+        def raw_objective(values: Any) -> float:
+            return float(0.5 * values @ hessian @ values + linear @ values + constant)
+
+        constraints = []
+        evaluators: list[tuple[str, Any, float]] = []
+        for row in model_ir.get("constraints") or []:
+            row_linear = np.array([_linear_terms(row.get("linear") or {}).get(name, 0.0) for name in names], dtype=float)
+            row_hessian = quadratic_matrix(row.get("quadratic") or [])
+            sense = str(row.get("sense") or "")
+            rhs = float(row.get("rhs") or 0.0)
+            eigenvalues = np.linalg.eigvalsh(row_hessian)
+            if sense == "<=" and float(eigenvalues.min(initial=0.0)) < -1e-9:
+                raise ValueError("A <= quadratic constraint is nonconvex")
+            if sense == ">=" and float(eigenvalues.max(initial=0.0)) > 1e-9:
+                raise ValueError("A >= quadratic constraint is nonconvex")
+            if sense == "=" and float(np.max(np.abs(row_hessian), initial=0.0)) > 1e-12:
+                raise ValueError("Quadratic equality constraints are nonconvex")
+
+            def value(values: Any, a=row_linear, h=row_hessian) -> float:
+                return float(0.5 * values @ h @ values + a @ values)
+
+            evaluators.append((sense, value, rhs))
+            if sense == "<=":
+                constraints.append({"type": "ineq", "fun": lambda values, fn=value, bound=rhs: bound - fn(values)})
+            elif sense == ">=":
+                constraints.append({"type": "ineq", "fun": lambda values, fn=value, bound=rhs: fn(values) - bound})
+            elif sense == "=":
+                constraints.append({"type": "eq", "fun": lambda values, fn=value, bound=rhs: fn(values) - bound})
+            else:
+                raise ValueError(f"Unknown quadratic constraint sense: {sense}")
+        bounds = [
+            (
+                None if item.get("lower") is None else float(item["lower"]),
+                None if item.get("upper") is None else float(item["upper"]),
+            )
+            for item in variable_rows
+        ]
+        initial = np.array(
+            [
+                0.0
+                if lower is None and upper is None
+                else float(upper) - 1.0
+                if lower is None
+                else float(lower) + 1.0
+                if upper is None
+                else (float(lower) + float(upper)) / 2.0
+                for lower, upper in bounds
+            ],
+            dtype=float,
+        )
+        result = minimize(
+            lambda values: sign * raw_objective(values),
+            initial,
+            method="SLSQP",
+            bounds=bounds,
+            constraints=constraints,
+            options={"maxiter": int(model_ir.get("max_iterations") or 2000), "ftol": 1e-10},
+        )
+        violations = []
+        for sense, function, rhs in evaluators:
+            observed = function(result.x)
+            violation = max(0.0, observed - rhs) if sense == "<=" else max(0.0, rhs - observed) if sense == ">=" else abs(observed - rhs)
+            violations.append(float(violation))
+        max_violation = max(violations, default=0.0)
+        status = "optimal" if result.success and max_violation <= 1e-6 else "solver_failed"
+        return {
+            "status": status,
+            "stderr": "" if status == "optimal" else str(result.message),
+            "objective_value": raw_objective(result.x) if status == "optimal" else None,
+            "variable_values": {name: float(result.x[index]) for index, name in enumerate(names)} if status == "optimal" else {},
+            "elapsed_time_s": time.monotonic() - started,
+            "diagnostics": {
+                "convexity_min_eigenvalue": float(signed_eigenvalues.min(initial=0.0)),
+                "max_constraint_violation": max_violation,
+                "iterations": int(result.nit),
+                "message": str(result.message),
+            },
+        }
+    except (KeyError, TypeError, ValueError) as exc:
+        return {
+            "status": "unsupported_model_class" if "convex" in str(exc).casefold() else "invalid_artifact_syntax",
+            "stderr": str(exc),
+            "objective_value": None,
+            "variable_values": {},
+            "elapsed_time_s": time.monotonic() - started,
+            "diagnostics": {"convexity_gate": "failed"},
+        }
+
+
+def solve_structured_json_artifact(
+    *,
+    topic_id: int,
+    problem_id: int,
+    artifact_id: int,
+    content: str,
+    model_language: str,
+    solver_backend: str | None = None,
+    persist_code_evidence: bool = True,
+) -> dict[str, Any]:
+    language = str(model_language or "").casefold()
+    if language == "cp_sat_json":
+        backend = "ortools_cp_sat" if solver_backend in {None, "", "auto"} else solver_backend
+        payload = _cp_sat_solver_payload(content) if backend == "ortools_cp_sat" else {
+            "status": "unsupported_model_class", "stderr": f"Unsupported CP-SAT backend: {backend}", "objective_value": None, "variable_values": {}
+        }
+    elif language == "routing_json":
+        backend = "ortools_routing" if solver_backend in {None, "", "auto"} else solver_backend
+        payload = _routing_solver_payload(content) if backend == "ortools_routing" else {
+            "status": "unsupported_model_class", "stderr": f"Unsupported routing backend: {backend}", "objective_value": None, "variable_values": {}
+        }
+    elif language == "quadratic_ir":
+        backend = "scipy_quadratic" if solver_backend in {None, "", "auto"} else solver_backend
+        payload = _quadratic_solver_payload(content) if backend == "scipy_quadratic" else _gurobi_quadratic_solver_payload(content) if backend == "gurobi" else {
+            "status": "unsupported_model_class", "stderr": f"Unsupported quadratic backend: {backend}", "objective_value": None, "variable_values": {}
+        }
+    else:
+        raise ValueError(f"Unsupported structured model_language: {model_language}")
+    return _persist_structured_solver_payload(
+        topic_id=topic_id,
+        problem_id=problem_id,
+        artifact_id=artifact_id,
+        content=content,
+        solver_backend=backend,
+        payload=payload,
+        persist_code_evidence=persist_code_evidence,
+    )
+
+
 def solve_optimization_artifact(
     *,
     topic_id: int,
@@ -4980,6 +6846,16 @@ def solve_optimization_artifact(
             artifact_id=artifact_id,
             content=content,
             solver_backend=solver_backend or "scipy_mps",
+            persist_code_evidence=persist_code_evidence,
+        )
+    if language in {"cp_sat_json", "routing_json", "quadratic_ir"}:
+        return solve_structured_json_artifact(
+            topic_id=topic_id,
+            problem_id=problem_id,
+            artifact_id=artifact_id,
+            content=content,
+            model_language=language,
+            solver_backend=solver_backend,
             persist_code_evidence=persist_code_evidence,
         )
     raise ValueError(f"Unsupported model_language: {model_language}")

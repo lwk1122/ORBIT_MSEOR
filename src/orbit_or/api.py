@@ -51,6 +51,11 @@ from .db import (
     insert_model_diagnostic as db_insert_model_diagnostic,
     get_model_diagnostics as db_get_model_diagnostics,
     update_model_diagnostic_status as db_update_model_diagnostic_status,
+    create_solve_run as db_create_solve_run,
+    update_solve_run as db_update_solve_run,
+    insert_solve_event as db_insert_solve_event,
+    get_solve_run_for_topic as db_get_solve_run_for_topic,
+    get_solve_events as db_get_solve_events,
     upsert_modeling_experience as db_upsert_modeling_experience,
     list_modeling_experiences as db_list_modeling_experiences,
     record_modeling_experience_event as db_record_modeling_experience_event,
@@ -166,6 +171,11 @@ __all__ = [
     "insert_model_diagnostic",
     "get_model_diagnostics",
     "update_model_diagnostic_status",
+    "create_solve_run",
+    "update_solve_run",
+    "insert_solve_event",
+    "get_solve_run_for_topic",
+    "get_solve_events",
     "upsert_modeling_experience",
     "list_modeling_experiences",
     "record_modeling_experience_event",
@@ -1247,6 +1257,26 @@ def update_model_diagnostic_status(
     )
 
 
+def create_solve_run(**kwargs) -> int:
+    return db_create_solve_run(**kwargs)
+
+
+def update_solve_run(solve_run_id: int, **kwargs) -> bool:
+    return db_update_solve_run(solve_run_id, **kwargs)
+
+
+def insert_solve_event(**kwargs) -> int:
+    return db_insert_solve_event(**kwargs)
+
+
+def get_solve_run_for_topic(topic_id: int) -> dict | None:
+    return db_get_solve_run_for_topic(topic_id)
+
+
+def get_solve_events(solve_run_id: int) -> list[dict]:
+    return db_get_solve_events(solve_run_id)
+
+
 def upsert_modeling_experience(**kwargs) -> int:
     return db_upsert_modeling_experience(**kwargs)
 
@@ -1256,11 +1286,19 @@ def list_modeling_experiences(
     family: str | None = None,
     status: str | None = None,
     limit: int | None = None,
+    experience_type: str | None = None,
+    component_type: str | None = None,
+    failure_signature: str | None = None,
+    solver_diagnostic: str | None = None,
 ) -> list[dict]:
     return db_list_modeling_experiences(
         family=family,
         status=status,
         limit=limit,
+        experience_type=experience_type,
+        component_type=component_type,
+        failure_signature=failure_signature,
+        solver_diagnostic=solver_diagnostic,
     )
 
 
