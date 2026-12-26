@@ -52,9 +52,6 @@ def _make_subtopic(topic_id: int, summary="Sub") -> int:
         return cursor.lastrowid
 
 
-# ---------------------------------------------------------------------------
-# 1. Schema
-# ---------------------------------------------------------------------------
 
 
 def test_ledger_tables_exist():
@@ -74,16 +71,13 @@ def test_ledger_tables_exist():
     assert expected.issubset(names)
 
 
-# ---------------------------------------------------------------------------
-# 2. Entity CRUD + UNIQUE
-# ---------------------------------------------------------------------------
 
 
 def test_entity_create_and_unique():
     tid = _make_topic()
     eid1 = db.create_ledger_entity(tid, "MUFG", "institution")
     eid2 = db.create_ledger_entity(tid, "MUFG", "institution")
-    assert eid1 == eid2  # INSERT OR IGNORE returns existing id
+    assert eid1 == eid2
 
     entity = db.get_ledger_entity(eid1)
     assert entity["canonical_name"] == "MUFG"
@@ -93,9 +87,6 @@ def test_entity_create_and_unique():
     assert len(entities) == 1
 
 
-# ---------------------------------------------------------------------------
-# 3. Entity alias confirmed lookup
-# ---------------------------------------------------------------------------
 
 
 def test_entity_alias_confirmed_lookup():
@@ -107,9 +98,6 @@ def test_entity_alias_confirmed_lookup():
     assert resolved == eid
 
 
-# ---------------------------------------------------------------------------
-# 4. Entity alias promotion
-# ---------------------------------------------------------------------------
 
 
 def test_entity_alias_promotion():
@@ -119,11 +107,9 @@ def test_entity_alias_promotion():
         eid, "people's bank of china", confirmed=False, match_count=1
     )
 
-    # First resolution: not yet confirmed
     result = db.lookup_entity_alias("people's bank of china", tid)
     assert result["confirmed"] == 0
 
-    # Simulate match_count reaching threshold
     for _ in range(ALIAS_CONFIRMATION_THRESHOLD - 1):
         resolve_entity("people's bank of china", tid)
 
@@ -131,9 +117,6 @@ def test_entity_alias_promotion():
     assert result["confirmed"] == 1
 
 
-# ---------------------------------------------------------------------------
-# 5. Timeframe normalizer
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -161,9 +144,6 @@ def test_normalize_timeframe(raw, expected):
     assert normalize_timeframe(raw) == expected
 
 
-# ---------------------------------------------------------------------------
-# 6. Value normalizer — scale invariance
-# ---------------------------------------------------------------------------
 
 
 def test_normalize_value_scale_invariance():
@@ -177,9 +157,6 @@ def test_normalize_value_scale_invariance():
     assert r1[2] == r2[2]
 
 
-# ---------------------------------------------------------------------------
-# 7. Value normalizer — ranges
-# ---------------------------------------------------------------------------
 
 
 def test_normalize_value_ranges():
@@ -188,21 +165,16 @@ def test_normalize_value_ranges():
     assert hi == pytest.approx(3.0)
     assert unit == "%"
 
-    # One-sided range
     lo2, hi2, unit2 = normalize_value("up to 50 billion")
     assert lo2 is None
     assert hi2 == pytest.approx(5e10)
 
-    # Simple number
     lo3, hi3, unit3 = normalize_value("6.8000")
     assert lo3 == pytest.approx(6.8)
     assert hi3 == pytest.approx(6.8)
     assert unit3 is None
 
 
-# ---------------------------------------------------------------------------
-# 8. Ledger upsert — same source updates
-# ---------------------------------------------------------------------------
 
 
 def test_ledger_upsert_same_source_updates():
@@ -226,7 +198,6 @@ def test_ledger_upsert_same_source_updates():
     )
     assert inserted1 is True
 
-    # Same UNIQUE key, different value → UPDATE
     lid2, inserted2 = db.upsert_ledger_entry(
         tid,
         sid,
@@ -248,9 +219,6 @@ def test_ledger_upsert_same_source_updates():
     assert entries[0]["value"] == "6.9000"
 
 
-# ---------------------------------------------------------------------------
-# 9. Ledger upsert — multi-source
-# ---------------------------------------------------------------------------
 
 
 def test_ledger_upsert_multi_source():
@@ -289,9 +257,6 @@ def test_ledger_upsert_multi_source():
     assert len(entries) == 2
 
 
-# ---------------------------------------------------------------------------
-# 10. Decontextualize
-# ---------------------------------------------------------------------------
 
 
 def test_decontextualize():
@@ -306,9 +271,6 @@ def test_decontextualize():
     assert "reuters.com" in result
 
 
-# ---------------------------------------------------------------------------
-# 11. Abbreviation expansion
-# ---------------------------------------------------------------------------
 
 
 def test_expand_abbreviations():
@@ -322,9 +284,6 @@ def test_expand_abbreviations():
     assert "PBOC" not in result
 
 
-# ---------------------------------------------------------------------------
-# 12. Pending TTL
-# ---------------------------------------------------------------------------
 
 
 def test_pending_ttl():
@@ -334,16 +293,13 @@ def test_pending_ttl():
     )
     assert pid > 0
 
-    # Active at round 4
     active = db.get_active_ledger_pending(tid, 4)
     assert len(active) == 1
     assert active[0]["raw_text"] == "some raw text"
 
-    # Active at round 5 (boundary)
     active = db.get_active_ledger_pending(tid, 5)
     assert len(active) == 1
 
-    # Expired at round 6
     expired_count = db.expire_ledger_pending(6)
     assert expired_count == 1
 
@@ -351,9 +307,6 @@ def test_pending_ttl():
     assert len(active) == 0
 
 
-# ---------------------------------------------------------------------------
-# 13. Seed ledger (mock MiniMax)
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -398,7 +351,6 @@ async def test_seed_ledger():
     assert "MUFG" in names
     assert "PBOC" in names
 
-    # Check aliases are confirmed
     alias = db.lookup_entity_alias("mufg bank", tid)
     assert alias is not None
     assert alias["confirmed"] == 1
@@ -408,9 +360,6 @@ async def test_seed_ledger():
     assert attrs[0]["canonical_name"] == "Forecast"
 
 
-# ---------------------------------------------------------------------------
-# 14. Entities are topic-scoped (shared across subtopics)
-# ---------------------------------------------------------------------------
 
 
 def test_entities_topic_scoped():
@@ -421,7 +370,6 @@ def test_entities_topic_scoped():
     eid = db.create_ledger_entity(tid, "MUFG", "institution")
     aid = db.create_ledger_attribute(tid, "Forecast", "numeric")
 
-    # Both subtopics can use the same entity/attribute
     db.upsert_ledger_entry(
         tid,
         sid1,
@@ -457,9 +405,6 @@ def test_entities_topic_scoped():
     assert s1_entries[0]["value"] == "6.8"
 
 
-# ---------------------------------------------------------------------------
-# 15. LedgerEdge — schema
-# ---------------------------------------------------------------------------
 
 
 def test_edge_table_exists():
@@ -470,9 +415,6 @@ def test_edge_table_exists():
     assert len(rows) == 1
 
 
-# ---------------------------------------------------------------------------
-# 16. LedgerEdge — create
-# ---------------------------------------------------------------------------
 
 
 def test_create_edge():
@@ -512,9 +454,6 @@ def test_create_edge():
     assert isinstance(edge_id, int)
 
 
-# ---------------------------------------------------------------------------
-# 17. LedgerEdge — unique constraint
-# ---------------------------------------------------------------------------
 
 
 def test_edge_unique_constraint():
@@ -553,9 +492,6 @@ def test_edge_unique_constraint():
     assert second is None
 
 
-# ---------------------------------------------------------------------------
-# 18. LedgerEdge — get by entry
-# ---------------------------------------------------------------------------
 
 
 def test_get_edges_by_entry():
@@ -590,16 +526,12 @@ def test_get_edges_by_entry():
     )
     db.create_ledger_edge(tid, lid1, lid2, "conflicts_with")
 
-    # Query from either direction
     edges = db.get_ledger_edges(tid, entry_id=lid1)
     assert len(edges) == 1
     edges = db.get_ledger_edges(tid, entry_id=lid2)
     assert len(edges) == 1
 
 
-# ---------------------------------------------------------------------------
-# 19. LedgerEdge — get by type
-# ---------------------------------------------------------------------------
 
 
 def test_get_edges_by_type():
@@ -643,9 +575,6 @@ def test_get_edges_by_type():
     assert len(all_edges) == 2
 
 
-# ---------------------------------------------------------------------------
-# 20. auto_generate_conflict_edges
-# ---------------------------------------------------------------------------
 
 
 def test_auto_generate_conflict_edges():
@@ -653,7 +582,6 @@ def test_auto_generate_conflict_edges():
     eid = db.create_ledger_entity(tid, "MUFG", "institution")
     aid = db.create_ledger_attribute(tid, "Forecast", "numeric")
 
-    # Two entries with same entity/attribute/timeframe but different values → contested
     db.upsert_ledger_entry(
         tid,
         None,
@@ -687,26 +615,18 @@ def test_auto_generate_conflict_edges():
     edges = db.get_ledger_edges(tid, edge_type="conflicts_with")
     assert len(edges) == 1
 
-    # Idempotent: running again should create 0 new edges
     assert auto_generate_conflict_edges(tid) == 0
 
 
-# ---------------------------------------------------------------------------
-# 21. P3-7: delete_ledger_pending returns rowcount
-# ---------------------------------------------------------------------------
 
 
 def test_delete_ledger_pending_returns_rowcount():
     tid = _make_topic()
     pid = db.create_ledger_pending(tid, None, "raw", "[W1]", None, "entity", 0, 5)
     assert db.delete_ledger_pending(pid) == 1
-    # Already deleted — returns 0
     assert db.delete_ledger_pending(pid) == 0
 
 
-# ---------------------------------------------------------------------------
-# 22. QA-P5-4: delete_ledger_edge requires topic_id
-# ---------------------------------------------------------------------------
 
 
 def test_delete_edge_requires_topic_id():
@@ -742,15 +662,10 @@ def test_delete_edge_requires_topic_id():
     )
     edge_id = db.create_ledger_edge(tid1, lid1, lid2, "conflicts_with")
     assert edge_id is not None
-    # Wrong topic_id → should not delete
     assert db.delete_ledger_edge(edge_id, tid2) is False
-    # Correct topic_id → should delete
     assert db.delete_ledger_edge(edge_id, tid1) is True
 
 
-# ---------------------------------------------------------------------------
-# 23. QA-P5-5: contested pairs include NULL timeframes
-# ---------------------------------------------------------------------------
 
 
 def test_contested_excludes_empty_timeframe():
@@ -758,7 +673,6 @@ def test_contested_excludes_empty_timeframe():
     tid = _make_topic()
     eid = db.create_ledger_entity(tid, "MUFG", "institution")
     aid = db.create_ledger_attribute(tid, "Forecast", "numeric")
-    # Insert entries with empty timeframe — not meaningful for conflict detection
     db.upsert_ledger_entry(
         tid,
         None,
@@ -785,11 +699,9 @@ def test_contested_excludes_empty_timeframe():
         "web_evidence",
         "[W2]",
     )
-    # Empty timeframes are excluded from conflict detection (COALESCE handles NULL defensively)
     contested = db.get_contested_ledger_pairs(tid)
     assert len(contested) == 0
 
-    # But entries WITH timeframes are still detected
     db.upsert_ledger_entry(
         tid,
         None,
@@ -820,9 +732,6 @@ def test_contested_excludes_empty_timeframe():
     assert len(contested) == 1
 
 
-# ---------------------------------------------------------------------------
-# 24. QA-R2-3: expand_abbreviations with symbol aliases
-# ---------------------------------------------------------------------------
 
 
 def test_expand_abbreviations_symbol_alias():
@@ -833,9 +742,6 @@ def test_expand_abbreviations_symbol_alias():
     assert "$AAPL" not in result
 
 
-# ---------------------------------------------------------------------------
-# 25. P5-1: bulk_create_ledger_edges
-# ---------------------------------------------------------------------------
 
 
 def test_bulk_create_edges():
@@ -890,7 +796,6 @@ def test_bulk_create_edges():
     assert count == 3
     edges = db.get_ledger_edges(tid, edge_type="conflicts_with")
     assert len(edges) == 3
-    # Idempotent
     assert (
         db.bulk_create_ledger_edges(
             tid, [(lid1, lid2)], "conflicts_with", created_by="auto"
@@ -899,9 +804,6 @@ def test_bulk_create_edges():
     )
 
 
-# ---------------------------------------------------------------------------
-# 26. PY-5: normalize_and_upsert single connection (functional test)
-# ---------------------------------------------------------------------------
 
 
 def test_normalize_and_upsert_single_connection():
@@ -930,55 +832,38 @@ def test_normalize_and_upsert_single_connection():
     assert lid is not None
     assert status == "inserted"
 
-    # Verify data
     entries = db.get_ledger_entries(tid)
     assert len(entries) == 1
     assert entries[0]["value"] == "6.8000"
     assert entries[0]["normalized_timeframe"] == "2026-Q4"
 
 
-# ---------------------------------------------------------------------------
-# 27. P2-2: _has_uncited_financial_numbers multi-sentence
-# ---------------------------------------------------------------------------
 
 
 def test_uncited_numbers_multi_sentence():
     from orbit_or.server import _has_uncited_financial_numbers
 
-    # Number in first sentence is cited, but second is not → should detect
     content = "The rate is 6.8000 [F1]. Another source says 6.8000 without citation."
     uncited = _has_uncited_financial_numbers(content)
     assert "6.8000" in uncited
 
-    # Number only in cited sentence → should NOT be uncited
     content2 = "The rate is 6.8000 [F1]."
     assert _has_uncited_financial_numbers(content2) == []
 
 
-# ---------------------------------------------------------------------------
-# 28. P2-3: _unwrap_brackets preserves source brackets
-# ---------------------------------------------------------------------------
 
 
 def test_clerk_parser_preserves_source_brackets():
     from orbit_or.server import _unwrap_brackets
 
-    # Single bracket layer is removed
     assert _unwrap_brackets("[W12]") == "W12"
     assert _unwrap_brackets("[1.5]") == "1.5"
-    # No brackets → unchanged
     assert _unwrap_brackets("plain") == "plain"
-    # Nested brackets preserved (not unwrapped since inner ] found before end)
     assert _unwrap_brackets("[[nested]]") == "[[nested]]"
-    # Whitespace handling
     assert _unwrap_brackets("  [  spaced  ]  ") == "spaced"
-    # Only opening bracket → no removal
     assert _unwrap_brackets("[partial") == "[partial"
 
 
-# ---------------------------------------------------------------------------
-# 29. P3-2: daemon tracks round number
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -988,18 +873,13 @@ async def test_daemon_tracks_round():
     daemon = FactDaemon(topic_id=1, subtopic_id=1)
     assert daemon.current_round == 0
 
-    # Simulate clerk loop updating round
     daemon.current_round = max(daemon.current_round, 3)
     assert daemon.current_round == 3
 
-    # Lower round should not decrease
     daemon.current_round = max(daemon.current_round, 1)
     assert daemon.current_round == 3
 
 
-# ---------------------------------------------------------------------------
-# 30. timeframe_to_interval parametrized
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -1054,9 +934,6 @@ def test_timeframe_to_interval(raw, exp_from, exp_to):
     assert got_to == exp_to
 
 
-# ---------------------------------------------------------------------------
-# 31. intervals_overlap parametrized
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -1102,9 +979,6 @@ def test_intervals_overlap(raw_a, raw_b, expected):
     assert intervals_overlap(int_a, int_b) == expected
 
 
-# ---------------------------------------------------------------------------
-# 32. parse_time_field MM/DD/YYYY format
-# ---------------------------------------------------------------------------
 
 
 def test_parse_time_field_mmddyyyy():
@@ -1121,9 +995,6 @@ def test_parse_time_field_mmddyyyy():
     assert vt3 == "2025-09-30"
 
 
-# ---------------------------------------------------------------------------
-# 33. upsert rejects agent_claim
-# ---------------------------------------------------------------------------
 
 
 def test_upsert_rejects_agent_claim():
@@ -1139,9 +1010,6 @@ def test_upsert_rejects_agent_claim():
     assert status == "rejected"
 
 
-# ---------------------------------------------------------------------------
-# 34. upsert rejects low domain score
-# ---------------------------------------------------------------------------
 
 
 def test_upsert_rejects_low_domain_score():
@@ -1158,9 +1026,6 @@ def test_upsert_rejects_low_domain_score():
     assert status == "rejected"
 
 
-# ---------------------------------------------------------------------------
-# 35. credibility: replace higher domain score
-# ---------------------------------------------------------------------------
 
 
 def test_credibility_replace():
@@ -1170,7 +1035,6 @@ def test_credibility_replace():
     add_entity_with_aliases(tid, "NVIDIA", "company", ["nvidia"], confirmed=True)
     add_attribute_with_aliases(tid, "Revenue", "numeric", ["revenue"], confirmed=True)
 
-    # Insert base entry
     lid1, status1 = normalize_and_upsert(
         topic_id=tid,
         raw_entity="nvidia",
@@ -1184,7 +1048,6 @@ def test_credibility_replace():
     )
     assert status1 == "inserted"
 
-    # Higher credibility source with different value → REPLACE
     lid2, status2 = normalize_and_upsert(
         topic_id=tid,
         raw_entity="nvidia",
@@ -1197,12 +1060,9 @@ def test_credibility_replace():
         source_domain="sec.gov",
     )
     assert status2 == "replaced"
-    assert lid2 == lid1  # same id, updated in place
+    assert lid2 == lid1
 
 
-# ---------------------------------------------------------------------------
-# 36. credibility: discard lower domain score
-# ---------------------------------------------------------------------------
 
 
 def test_credibility_discard():
@@ -1212,7 +1072,6 @@ def test_credibility_discard():
     add_entity_with_aliases(tid, "NVIDIA", "company", ["nvidia"], confirmed=True)
     add_attribute_with_aliases(tid, "Revenue", "numeric", ["revenue"], confirmed=True)
 
-    # Insert high-credibility entry
     normalize_and_upsert(
         topic_id=tid,
         raw_entity="nvidia",
@@ -1225,7 +1084,6 @@ def test_credibility_discard():
         source_domain="sec.gov",
     )
 
-    # Lower credibility → DISCARD
     lid, status = normalize_and_upsert(
         topic_id=tid,
         raw_entity="nvidia",
@@ -1241,9 +1099,6 @@ def test_credibility_discard():
     assert status == "discarded"
 
 
-# ---------------------------------------------------------------------------
-# 37. credibility: conflict similar scores different values
-# ---------------------------------------------------------------------------
 
 
 def test_credibility_conflict():
@@ -1265,7 +1120,6 @@ def test_credibility_conflict():
         source_domain="sec.gov",
     )
 
-    # Similar credibility + different value → CONFLICT
     lid, status = normalize_and_upsert(
         topic_id=tid,
         raw_entity="nvidia",
@@ -1280,14 +1134,10 @@ def test_credibility_conflict():
     assert status == "conflict"
     assert lid is not None
 
-    # Verify conflict edge was created
     edges = db.get_ledger_edges(tid, edge_type="conflicts_with")
     assert len(edges) >= 1
 
 
-# ---------------------------------------------------------------------------
-# 38. credibility: duplicate same value same time
-# ---------------------------------------------------------------------------
 
 
 def test_credibility_duplicate():
@@ -1309,7 +1159,6 @@ def test_credibility_duplicate():
         source_domain="wsj.com",
     )
 
-    # Same value, same time → DUPLICATE
     lid2, status2 = normalize_and_upsert(
         topic_id=tid,
         raw_entity="nvidia",
@@ -1325,9 +1174,6 @@ def test_credibility_duplicate():
     assert lid2 == lid1
 
 
-# ---------------------------------------------------------------------------
-# 39. credibility: provenance upgrade (same value, higher score)
-# ---------------------------------------------------------------------------
 
 
 def test_credibility_provenance_upgrade():
@@ -1337,7 +1183,6 @@ def test_credibility_provenance_upgrade():
     add_entity_with_aliases(tid, "Market", "concept", ["market"], confirmed=True)
     add_attribute_with_aliases(tid, "Revenue", "numeric", ["revenue"], confirmed=True)
 
-    # arxiv preprint
     lid1, _ = normalize_and_upsert(
         topic_id=tid,
         raw_entity="market",
@@ -1350,7 +1195,6 @@ def test_credibility_provenance_upgrade():
         source_domain="arxiv.org",
     )
 
-    # Peer-reviewed confirms same data → upgrades provenance
     lid2, status2 = normalize_and_upsert(
         topic_id=tid,
         raw_entity="market",

@@ -86,16 +86,13 @@ async def test_daemon_drain():
 @pytest.mark.asyncio
 async def test_daemon_extract_candidates_skips_npc():
     daemon = FactDaemon(topic_id=1, subtopic_id=1)
-    # NPC messages should be skipped
     for sender in ["skynet", "writer", "librarian", "fact_proposer"]:
         msg = {"id": 1, "sender": sender, "content": "test content"}
-        # Should not raise, and should be a no-op
         await daemon._extract_candidates(msg)
 
 
 @pytest.mark.asyncio
 async def test_drain_daemon_noop_when_no_daemon():
-    # Should not raise when no daemon is registered
     await drain_daemon(999, 999, timeout=1.0)
 
 
@@ -104,10 +101,8 @@ async def test_clerk_loop_handles_none_round_number():
     """Regression: round_number=None in message should not raise TypeError."""
     daemon = FactDaemon(topic_id=1, subtopic_id=1)
     msg = {"id": 1, "sender": "dreamer", "content": "test", "round_number": None, "msg_type": "standard"}
-    # The fix: msg.get("round_number") or 0 should return 0, not None
     result = max(daemon.current_round, msg.get("round_number") or 0)
     assert result == 0
-    # Also test with a valid round
     msg2 = {"id": 2, "sender": "dreamer", "content": "test", "round_number": 3, "msg_type": "standard"}
     result2 = max(daemon.current_round, msg2.get("round_number") or 0)
     assert result2 == 3

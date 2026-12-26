@@ -127,7 +127,7 @@ async def _emit(
         result = callback(event)
         if inspect.isawaitable(result):
             await result
-    except Exception as exc:  # Event recording must not break the provider call.
+    except Exception as exc:
         logger.warning("MiniMax event sink failed: %s", exc)
 
 

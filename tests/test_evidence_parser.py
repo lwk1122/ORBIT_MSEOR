@@ -280,7 +280,6 @@ class TestLedgerProcessedFlag(unittest.TestCase):
         init_db()
 
     def test_ledger_processed_flag(self):
-        # Create a topic to satisfy FK
         with get_db() as conn:
             cur = conn.execute(
                 "INSERT INTO Topic (summary, detail, status) VALUES (?, ?, 'Started')",
@@ -289,7 +288,6 @@ class TestLedgerProcessedFlag(unittest.TestCase):
             topic_id = cur.lastrowid
 
         try:
-            # Insert web evidence
             web_id = insert_web_evidence(
                 origin_topic_id=topic_id,
                 origin_subtopic_id=None,
@@ -303,20 +301,16 @@ class TestLedgerProcessedFlag(unittest.TestCase):
                 search_role="test",
             )
 
-            # Verify unprocessed
             unprocessed = get_unprocessed_web_evidence(topic_id)
             ids = [r["id"] for r in unprocessed]
             self.assertIn(web_id, ids)
 
-            # Mark processed
             mark_web_evidence_ledger_processed([web_id])
 
-            # Verify no longer in unprocessed
             unprocessed_after = get_unprocessed_web_evidence(topic_id)
             ids_after = [r["id"] for r in unprocessed_after]
             self.assertNotIn(web_id, ids_after)
         finally:
-            # Cleanup
             with get_db() as conn:
                 conn.execute(
                     "DELETE FROM WebEvidence WHERE origin_topic_id = ?", (topic_id,)
@@ -345,7 +339,6 @@ class TestParseReuseWithEvidenceFormat(unittest.TestCase):
         self.assertTrue(len(result) >= 1)
         entry = result[0]
         self.assertEqual(entry["type"], "structured")
-        # Parser strips brackets from SOURCE field values
         self.assertIn("W42", entry["source_ref"])
         self.assertEqual(entry["entity_id"], 1)
         self.assertEqual(entry["attribute_id"], 1)

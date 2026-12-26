@@ -59,9 +59,6 @@ def setup_teardown():
         os.remove(db_path)
 
 
-# ---------------------------------------------------------------------------
-# validate_source tests
-# ---------------------------------------------------------------------------
 
 
 class TestValidateSource:
@@ -179,7 +176,6 @@ class TestValidateSource:
         ok, _ = validate_source("import ctypes\nctypes.CDLL('libc.so.6')\nprint('x')")
         assert not ok
 
-    # --- Class hierarchy / introspection escape vectors ---
 
     def test_reject_subclasses(self):
         code = "for c in ().__class__.__bases__[0].__subclasses__():\n    print(c)\n# padding"
@@ -243,9 +239,6 @@ class TestValidateSource:
         assert ok, reason
 
 
-# ---------------------------------------------------------------------------
-# _extract_code_verify_request tests
-# ---------------------------------------------------------------------------
 
 
 class TestExtractCodeVerifyRequest:
@@ -281,13 +274,9 @@ class TestExtractCodeVerifyRequest:
     def test_empty_hypothesis(self):
         content = "[CODE_VERIFY: ]"
         result = _extract_code_verify_request(content)
-        # .+ requires at least one char
         assert result is None or result.strip() == ""
 
 
-# ---------------------------------------------------------------------------
-# should_enable_code_exec tests
-# ---------------------------------------------------------------------------
 
 
 class TestShouldEnableCodeExec:
@@ -340,14 +329,10 @@ class TestShouldEnableCodeExec:
         )
 
 
-# ---------------------------------------------------------------------------
-# DB CRUD tests
-# ---------------------------------------------------------------------------
 
 
 class TestCodeEvidenceDB:
     def test_insert_and_get_by_id(self):
-        # Need a topic first
         with get_db() as conn:
             cursor = conn.execute(
                 "INSERT INTO Topic (summary, detail, status) VALUES (?, ?, 'Started')",
@@ -375,7 +360,7 @@ class TestCodeEvidenceDB:
         assert row is not None
         assert row["hypothesis"] == "Mean of [1,2,3] is 2.0"
         assert row["exit_code"] == 0
-        assert row["success"] == 1  # SQLite stores bool as int
+        assert row["success"] == 1
         assert row["requesting_role"] == "scientist"
         assert "numpy" in row["source_code"]
 
@@ -466,9 +451,6 @@ class TestCodeEvidenceDB:
         assert row["source_code"] == long_code
 
 
-# ---------------------------------------------------------------------------
-# _render_code_evidence tests
-# ---------------------------------------------------------------------------
 
 
 class TestRenderCodeEvidence:
@@ -510,9 +492,6 @@ class TestRenderCodeEvidence:
         assert "SMOKE" in text
 
 
-# ---------------------------------------------------------------------------
-# _render_code_evidence_section tests (RAG)
-# ---------------------------------------------------------------------------
 
 
 class TestRenderCodeEvidenceSection:
@@ -537,7 +516,7 @@ class TestRenderCodeEvidenceSection:
         ]
         text = _render_code_evidence_section(records, max_entries=5)
         assert "[E4]" in text
-        assert "[E5]" not in text  # 0-indexed: entries 0..4
+        assert "[E5]" not in text
 
 
 class TestPromptGrounding:
@@ -685,8 +664,6 @@ class TestRunCodeEvidenceWorkflow:
         )
 
         assert result.success is False
-        # max_iterations=3: budget split = 1 smoke_fix + 1 full_fix
-        # Smoke: 1 initial + 1 fix = 2 executions, both fail → never reaches full
         assert result.iterations == 2
         assert calls == [
             (SMOKE_TIMEOUT, "smoke"),
@@ -914,9 +891,6 @@ class TestSandboxBuildFiles:
         assert 'docker rm -f "$CONTAINER_NAME"' in text
 
 
-# ---------------------------------------------------------------------------
-# Sympy import validation
-# ---------------------------------------------------------------------------
 
 
 class TestValidateSourceSympy:
@@ -931,9 +905,6 @@ class TestValidateSourceSympy:
         assert ok, reason
 
 
-# ---------------------------------------------------------------------------
-# _extract_calc_requests tests
-# ---------------------------------------------------------------------------
 
 
 class TestExtractCalcRequests:
@@ -963,9 +934,6 @@ class TestExtractCalcRequests:
         assert result == ["100 / 3"]
 
 
-# ---------------------------------------------------------------------------
-# _extract_code_verify_requests (plural) tests
-# ---------------------------------------------------------------------------
 
 
 class TestExtractCodeVerifyRequests:
@@ -982,9 +950,6 @@ class TestExtractCodeVerifyRequests:
         assert len(result) == 3
 
 
-# ---------------------------------------------------------------------------
-# _extract_code_review_request tests
-# ---------------------------------------------------------------------------
 
 
 class TestExtractCodeReviewRequest:
@@ -1009,16 +974,12 @@ class TestExtractCodeReviewRequest:
         assert result == (1, "issue1")
 
 
-# ---------------------------------------------------------------------------
-# _get_code_tier tests
-# ---------------------------------------------------------------------------
 
 
 class TestGetCodeTier:
     def _state(self, phase, round_number=2):
         return {"phase": phase, "round_number": round_number}
 
-    # Tier 2: verify — analyst/scientist/engineer/contrarian in EVIDENCE+ANALYSIS
     def test_scientist_evidence_verify(self):
         assert (
             _get_code_tier(self._state(EVIDENCE_PHASE), "scientist", BASE_TURN)
@@ -1042,7 +1003,6 @@ class TestGetCodeTier:
             == "verify"
         )
 
-    # Tier 3: review — critic in EVIDENCE+ANALYSIS
     def test_critic_evidence_review(self):
         assert (
             _get_code_tier(self._state(EVIDENCE_PHASE), "critic", BASE_TURN) == "review"
@@ -1053,7 +1013,6 @@ class TestGetCodeTier:
             _get_code_tier(self._state(ANALYSIS_PHASE), "critic", BASE_TURN) == "review"
         )
 
-    # Tier 1: calc — all voting agents in any phase
     def test_dreamer_opening_calc(self):
         assert (
             _get_code_tier(self._state(OPENING_PHASE, 1), "dreamer", BASE_TURN)
@@ -1074,14 +1033,12 @@ class TestGetCodeTier:
     def test_skynet_calc(self):
         assert _get_code_tier(self._state(ANALYSIS_PHASE), "skynet", BASE_TURN) == "calc"
 
-    # Scientist in OPENING only gets calc (not verify)
     def test_scientist_opening_calc(self):
         assert (
             _get_code_tier(self._state(OPENING_PHASE, 1), "scientist", BASE_TURN)
             == "calc"
         )
 
-    # Non-BASE_TURN: always None (prevents recursion)
     def test_followup_turn_none(self):
         assert (
             _get_code_tier(self._state(EVIDENCE_PHASE), "scientist", CODE_FOLLOWUP_TURN)
@@ -1094,14 +1051,12 @@ class TestGetCodeTier:
             is None
         )
 
-    # NPC agents: no code tier
     def test_writer_none(self):
         assert _get_code_tier(self._state(ANALYSIS_PHASE), "writer", BASE_TURN) is None
 
     def test_librarian_none(self):
         assert _get_code_tier(self._state(ANALYSIS_PHASE), "librarian", BASE_TURN) is None
 
-    # Backward compat: should_enable_code_exec
     def test_should_enable_code_exec_compat_scientist(self):
         assert should_enable_code_exec(
             self._state(EVIDENCE_PHASE), "scientist", BASE_TURN
@@ -1112,9 +1067,6 @@ class TestGetCodeTier:
         assert should_enable_code_exec(self._state(ANALYSIS_PHASE), "critic", BASE_TURN)
 
 
-# ---------------------------------------------------------------------------
-# DB: parent_evidence_id tests
-# ---------------------------------------------------------------------------
 
 
 class TestCodeEvidenceParentId:
@@ -1126,7 +1078,6 @@ class TestCodeEvidenceParentId:
             )
             topic_id = cursor.lastrowid
 
-        # Insert original
         eid1 = insert_code_evidence(
             origin_topic_id=topic_id,
             origin_subtopic_id=None,
@@ -1141,7 +1092,6 @@ class TestCodeEvidenceParentId:
             requesting_role="scientist",
         )
 
-        # Insert review with parent
         eid2 = insert_code_evidence(
             origin_topic_id=topic_id,
             origin_subtopic_id=None,
@@ -1221,7 +1171,6 @@ class TestCodeEvidenceParentId:
 
         rows = get_code_evidence_for_topic_full(topic_id)
         assert len(rows) == 2
-        # Ordered by id DESC, so review comes first
         assert rows[0]["parent_evidence_id"] == eid1
         assert rows[1]["parent_evidence_id"] is None
 
@@ -1264,9 +1213,6 @@ class TestCodeEvidenceParentId:
         assert rows[0]["parent_evidence_id"] == eid1
 
 
-# ---------------------------------------------------------------------------
-# ROLE_CODE_HINTS tests
-# ---------------------------------------------------------------------------
 
 
 class TestRoleCodeHints:
@@ -1279,9 +1225,6 @@ class TestRoleCodeHints:
         assert "dreamer" not in ROLE_CODE_HINTS
 
 
-# ---------------------------------------------------------------------------
-# validate_calc_expression (AST whitelist) tests
-# ---------------------------------------------------------------------------
 
 
 class TestValidateCalcExpression:
@@ -1321,7 +1264,6 @@ class TestValidateCalcExpression:
         ok, _ = validate_calc_expression("(100 / 3) * (2 + 1)")
         assert ok
 
-    # --- Rejected expressions ---
 
     def test_reject_empty(self):
         ok, _ = validate_calc_expression("")
@@ -1381,9 +1323,6 @@ class TestValidateCalcExpression:
         assert not ok
 
 
-# ---------------------------------------------------------------------------
-# New blocked patterns tests (sys.exit, locals, etc.)
-# ---------------------------------------------------------------------------
 
 
 class TestNewBlockedPatterns:
@@ -1447,9 +1386,6 @@ class TestNewBlockedPatterns:
         assert ok, reason
 
 
-# ---------------------------------------------------------------------------
-# Additional validate_calc_expression tests (round 2)
-# ---------------------------------------------------------------------------
 
 
 class TestCalcExpressionRound2:
@@ -1527,8 +1463,6 @@ class TestCalcExpressionRound2:
         expr = "math.sqrt(4)"
         ok1, _ = validate_calc_expression(expr)
         assert ok1
-        # Without import, validate_source would reject 'math' as unknown import
-        # But run_calc auto-injects the import, so test the injected source
         source = f"import math\nprint({expr})"
         ok2, _ = validate_source(source)
         assert ok2
@@ -1544,9 +1478,6 @@ class TestCalcExpressionRound2:
         assert ok
 
 
-# ---------------------------------------------------------------------------
-# Grid pipeline tests
-# ---------------------------------------------------------------------------
 
 
 def _create_parent_evidence(topic_id, success=True):
@@ -1593,7 +1524,7 @@ class TestTryParseGridStdout:
         )
         ok, msg = _try_parse_grid_stdout(stdout)
         assert ok
-        assert "3" in msg  # 3 data points
+        assert "3" in msg
 
     def test_numeric_lines(self):
         stdout = (
@@ -1709,7 +1640,7 @@ class TestRunCodeEvidenceGrid:
             full_evidence_id=parent_id,
         )
         assert not result.success
-        assert result.code_evidence_id != 0  # persisted
+        assert result.code_evidence_id != 0
 
     async def test_grid_full_success(self, monkeypatch):
         with get_db() as conn:
@@ -1776,7 +1707,6 @@ class TestRunCodeEvidenceGrid:
                     execution_time_s=0.5,
                     success=True,
                 )
-            # Grid: timeout with partial data (>50 chars for _try_parse_grid_stdout)
             return ExperimentResult(
                 stdout="Running grid experiment across seeds:\nseed=1: MLP F1=0.85 on synthetic binary\nseed=2: MLP F1=0.83 on synthetic binary\nseed=3: MLP F1=0.81 on synthetic binary\n",
                 stderr="Execution timed out",
@@ -1801,7 +1731,7 @@ class TestRunCodeEvidenceGrid:
             role="scientist",
             full_evidence_id=parent_id,
         )
-        assert result.success  # salvaged from stdout
+        assert result.success
         assert "parsed from stdout" in result.stderr
 
     async def test_grid_logic_review_no_override(self, monkeypatch):
@@ -1823,7 +1753,6 @@ class TestRunCodeEvidenceGrid:
                     execution_time_s=0.5,
                     success=True,
                 )
-            # Grid: passes execution but has data
             return ExperimentResult(
                 stdout="seed=1 F1=0.85\nseed=2 F1=0.83\nseed=3 F1=0.81\nCONCLUSION: ok\n",
                 stderr="",
@@ -1833,7 +1762,6 @@ class TestRunCodeEvidenceGrid:
             )
 
         async def fake_review(*args, **kwargs):
-            # Logic review FAILS
             return False, "Logic review failed: methodology is flawed"
 
         async def fake_fix(source, stderr, hypothesis, **kwargs):
@@ -1853,7 +1781,6 @@ class TestRunCodeEvidenceGrid:
             role="scientist",
             full_evidence_id=parent_id,
         )
-        # Should NOT be salvaged despite having data — logic review rejection is final
         assert not result.success
 
     async def test_grid_fix_rerun_path(self, monkeypatch):
@@ -1879,8 +1806,7 @@ class TestRunCodeEvidenceGrid:
                     execution_time_s=0.5,
                     success=True,
                 )
-            # Grid: first run fails with no parseable data, second run succeeds
-            if run_count[0] <= 3:  # smoke(1) + grid_fail(2) + grid_retry(3)
+            if run_count[0] <= 3:
                 return ExperimentResult(
                     stdout="error output only\n",
                     stderr="Runtime crash",
@@ -1900,7 +1826,7 @@ class TestRunCodeEvidenceGrid:
             return True, ""
 
         async def fake_fix(source, stderr, hypothesis, **kwargs):
-            return source  # return same code, fake_execute will succeed on retry
+            return source
 
         monkeypatch.setattr(code_sandbox, "call_text", fake_call_text)
         monkeypatch.setattr(code_sandbox, "_execute_in_sandbox", fake_execute)
@@ -1916,6 +1842,5 @@ class TestRunCodeEvidenceGrid:
             role="scientist",
             full_evidence_id=parent_id,
         )
-        # The fix-rerun path was exercised (run_count > 2 means grid ran twice)
         assert run_count[0] >= 3
-        assert grid_result.code_evidence_id != 0  # persisted
+        assert grid_result.code_evidence_id != 0

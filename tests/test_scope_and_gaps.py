@@ -15,9 +15,6 @@ from orbit_or.server import (
 )
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _minimal_state(**overrides) -> dict:
     """Return the smallest ChatState-compatible dict for build_actor_system_prompt."""
@@ -30,9 +27,6 @@ def _minimal_state(**overrides) -> dict:
     return base
 
 
-# ===========================================================================
-# 1-6: _extract_evidence_gaps_section (pure function)
-# ===========================================================================
 
 
 def test_extract_gaps_standard_format():
@@ -75,9 +69,6 @@ def test_extract_gaps_empty_section():
     assert _extract_evidence_gaps_section(text) == ""
 
 
-# ===========================================================================
-# 7-8: _diff_evidence_gaps (async, needs mock for call_text)
-# ===========================================================================
 
 
 @pytest.mark.asyncio
@@ -100,9 +91,6 @@ async def test_diff_gaps_llm_failure():
     assert result == {"persistent": [], "new": [], "resolved": []}
 
 
-# ===========================================================================
-# 9-11: build_actor_system_prompt — locked scope injection
-# ===========================================================================
 
 
 def test_build_prompt_injects_locked_scope():
@@ -146,9 +134,6 @@ def test_build_prompt_scope_null_optional_keys():
     assert "Target metric:" not in prompt
 
 
-# ===========================================================================
-# 12-14: build_actor_system_prompt — gap directive injection
-# ===========================================================================
 
 
 def test_build_prompt_injects_gap_directive_for_target():

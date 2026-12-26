@@ -45,9 +45,6 @@ def _make_topic(summary="Phase D test topic") -> int:
         return cursor.lastrowid
 
 
-# ---------------------------------------------------------------------------
-# LE-4: Timeframe normalization fallback
-# ---------------------------------------------------------------------------
 
 
 class TestLE4TimeframeFallback:
@@ -66,7 +63,6 @@ class TestLE4TimeframeFallback:
         assert _derive_timeframe_from_dates("2024-12-31", None) == "2024-Q4"
 
     def test_derive_year_only(self):
-        # Year without recognizable month still gets year
         assert _derive_timeframe_from_dates("2024", None) == "2024"
 
     def test_derive_empty(self):
@@ -87,7 +83,7 @@ class TestLE4TimeframeFallback:
             raw_entity="testcorp",
             raw_attribute="revenue",
             raw_value="5.2",
-            raw_timeframe="",  # empty
+            raw_timeframe="",
             entry_type="web_evidence",
             source_ref="[W1]",
             source_domain="reuters.com",
@@ -101,9 +97,6 @@ class TestLE4TimeframeFallback:
         assert entries[0]["normalized_timeframe"] == "2025-Q1"
 
 
-# ---------------------------------------------------------------------------
-# LE-1: Ledger validation gate
-# ---------------------------------------------------------------------------
 
 
 class TestLE1ValidationGate:
@@ -230,9 +223,6 @@ class TestLE1ValidationGate:
         assert status == "rejected"
 
 
-# ---------------------------------------------------------------------------
-# FA-1: Fact/Claim hard boundary
-# ---------------------------------------------------------------------------
 
 
 class TestFA1SourceKind:
@@ -292,7 +282,7 @@ class TestFA1SourceKind:
             "candidate_text": "Agent opinion without evidence",
             "fact_stage": "synthesized",
             "source_kind": "agent",
-            "source_refs_json": json.dumps(["M1", "M2"]),  # No W or E refs
+            "source_refs_json": json.dumps(["M1", "M2"]),
         }
         review = {
             "decision": "accept",
@@ -350,7 +340,7 @@ class TestFA1SourceKind:
             "candidate_text": "Agent claim backed by web",
             "fact_stage": "synthesized",
             "source_kind": "agent",
-            "source_refs_json": json.dumps(["W5", "M1"]),  # Has W ref
+            "source_refs_json": json.dumps(["W5", "M1"]),
         }
         review = {
             "decision": "accept",
@@ -403,9 +393,6 @@ class TestFA1SourceKind:
         assert result["accepted_fact_id"] == 44
 
 
-# ---------------------------------------------------------------------------
-# FA-3: Writer citation pre-flight
-# ---------------------------------------------------------------------------
 
 
 class TestFA3WriterCitationPreflight:
@@ -414,7 +401,6 @@ class TestFA3WriterCitationPreflight:
     def test_web_evidence_ids_exist_returns_valid_subset(self):
         """db.web_evidence_ids_exist returns only existing IDs."""
         tid = _make_topic()
-        # Create some web evidence
         with db.get_db() as conn:
             c1 = conn.execute(
                 "INSERT INTO WebEvidence (origin_topic_id, query_text, title, url) VALUES (?, ?, ?, ?)",
@@ -442,7 +428,6 @@ class TestFA3WriterCitationPreflight:
         tid = _make_topic()
         sid = _make_subtopic(tid)
 
-        # Create a real web evidence record
         with db.get_db() as conn:
             real_wid = conn.execute(
                 "INSERT INTO WebEvidence (origin_topic_id, query_text, title, url) VALUES (?, ?, ?, ?)",
@@ -467,14 +452,10 @@ class TestFA3WriterCitationPreflight:
                 "SELECT source_refs_json FROM FactCandidate WHERE id = ?", (ids[0],)
             ).fetchone()
         refs = json.loads(row["source_refs_json"])
-        # W99999 should be stripped, real_wid kept
         assert f"W{real_wid}" in refs
         assert "W99999" not in refs
 
 
-# ---------------------------------------------------------------------------
-# CL-5: Cross-subtopic claim awareness (audit test)
-# ---------------------------------------------------------------------------
 
 
 class TestCL5CrossSubtopicClaims:
@@ -485,7 +466,6 @@ class TestCL5CrossSubtopicClaims:
         """check_claim_duplicate searches by topic_id, not subtopic_id."""
         from orbit_or.fact_dedup import check_claim_duplicate
 
-        # Mock the lexical search to verify it's called with topic_id
         with patch("orbit_or.fact_dedup._db") as mock_db:
             mock_db.search_claims_lexical.return_value = []
             action, matched_id = await check_claim_duplicate(
@@ -493,18 +473,14 @@ class TestCL5CrossSubtopicClaims:
                 new_claim_text="Test claim",
                 new_support_fact_ids=[1, 2],
             )
-            # Verify search_claims_lexical was called with topic_id (not subtopic_id)
             mock_db.search_claims_lexical.assert_called_once()
             call_args = mock_db.search_claims_lexical.call_args
-            assert call_args[0][0] == 42  # topic_id is first positional arg
+            assert call_args[0][0] == 42
 
         assert action == "INSERT"
         assert matched_id is None
 
 
-# ---------------------------------------------------------------------------
-# DB: ON CONFLICT clause includes domain_score and source_domain
-# ---------------------------------------------------------------------------
 
 
 class TestDBOnConflictFix:
@@ -520,7 +496,6 @@ class TestDBOnConflictFix:
             tid, "Revenue", "numeric", ["revenue"], confirmed=True
         )
 
-        # First insert
         lid1, status1 = normalize_and_upsert(
             topic_id=tid,
             raw_entity="testcorp",
@@ -534,7 +509,6 @@ class TestDBOnConflictFix:
         )
         assert status1 == "inserted"
 
-        # Upsert with higher domain_score
         lid2, status2 = normalize_and_upsert(
             topic_id=tid,
             raw_entity="testcorp",
@@ -548,5 +522,4 @@ class TestDBOnConflictFix:
         )
 
         entries = db.get_ledger_entries(tid)
-        # Should have replaced due to higher credibility
         assert len(entries) >= 1

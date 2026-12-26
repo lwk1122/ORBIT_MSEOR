@@ -35,7 +35,6 @@ def test_set_and_get_config():
 
 def test_get_default_fallback():
     topic_id = api.create_topic("Test topic", "Test detail")
-    # Should return default value when not explicitly set
     assert topic_config.get(topic_id, "temperature") == "0.7"
     assert topic_config.get(topic_id, "max_rounds") == "7"
     assert topic_config.get(topic_id, "llm_provider") == "minimax"
@@ -136,7 +135,6 @@ def test_get_all():
     topic_config.set_config(topic_id, "temperature", "0.5")
     all_cfg = topic_config.get_all(topic_id)
     assert all_cfg["temperature"] == "0.5"
-    # Defaults should be present
     assert "max_rounds" in all_cfg
     assert all_cfg["max_rounds"] == "7"
 
@@ -171,7 +169,6 @@ def test_insert_or_replace_on_duplicate():
     assert topic_config.get(topic_id, "temperature") == "0.9"
 
 
-# --- Validation tests ---
 
 
 def test_validate_rejects_unknown_key():
@@ -283,13 +280,10 @@ def test_set_bulk_rejects_invalid():
     ok, err = topic_config.set_bulk(topic_id, {"unknown_key": "value"})
     assert ok is False
     assert "Unknown" in err
-    # Valid keys with bad values
     ok, err = topic_config.set_bulk(topic_id, {"max_rounds": "abc"})
     assert ok is False
-    # Atomic: if one key fails, nothing is written
     ok, err = topic_config.set_bulk(
         topic_id, {"temperature": "0.5", "max_rounds": "999"}
     )
     assert ok is False
-    # temperature should NOT have been written since max_rounds failed
-    assert topic_config.get(topic_id, "temperature") == "0.7"  # default
+    assert topic_config.get(topic_id, "temperature") == "0.7"

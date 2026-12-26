@@ -49,7 +49,6 @@ async def _store_fact_candidates(
             )
             source_excerpt = fact_item.get("source_excerpt")
             verification_status = fact_item.get("verification_status")
-            # Structured columns (Wikidata-style S/P/O)
             subject = fact_item.get("subject")
             predicate = fact_item.get("predicate")
             object_json = fact_item.get("object_json")
@@ -86,7 +85,6 @@ async def _store_fact_candidates(
                 normalized[:50],
             )
             continue
-        # Number-based dedup: skip if a key number already exists in the Fact table
         numbers_in_candidate = re.findall(r"(?<!\d)\d+(?:\.\d+)?(?!\d)", normalized)
         skip = False
         if numbers_in_candidate:
@@ -111,7 +109,6 @@ async def _store_fact_candidates(
                         break
         if skip:
             continue
-        # FA-3: Writer citation pre-flight — strip invalid [W] references
         if source_refs_json:
             w_ids_raw = re.findall(r"W(\d+)", source_refs_json)
             if w_ids_raw:

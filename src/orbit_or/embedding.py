@@ -57,7 +57,6 @@ def get_embedding_model():
             from sentence_transformers import SentenceTransformer
             import torch
 
-            # Determine device: MPS > CUDA > CPU
             if torch.backends.mps.is_available():
                 device = "mps"
             elif torch.cuda.is_available():
@@ -72,10 +71,9 @@ def get_embedding_model():
             logger.info(f"[Embedding] Loaded successfully on {device}")
             _initialization_attempted = True
         except ImportError as e:
-            _initialization_attempted = True  # permanent — dependency missing
+            _initialization_attempted = True
             logger.warning(f"[Embedding] sentence-transformers not installed: {e}")
         except Exception as e:
-            # Transient failure — allow retry on next call
             logger.warning(
                 f"[Embedding] Failed to load embedding model (will retry): {e}"
             )

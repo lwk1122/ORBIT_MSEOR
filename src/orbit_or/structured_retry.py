@@ -113,7 +113,6 @@ async def judge_claim_quality(
         )
         answer = (resp or "").strip().upper()
         if answer.startswith("DUPLICATE_OF:"):
-            # Normalize: strip spaces around the index
             parts = answer.split(":", 1)
             idx_part = parts[1].strip() if len(parts) > 1 else ""
             if idx_part.isdigit():

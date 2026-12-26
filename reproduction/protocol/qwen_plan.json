@@ -1,0 +1,40 @@
+{
+  "request": {
+    "model": "qwen2.5-14b-instruct-mlx",
+    "temperature": 0.7,
+    "max_tokens": 16,
+    "stream": false
+  },
+  "engine": "LM Studio 0.4.28+2",
+  "model_card": {
+    "type": "llm",
+    "publisher": "lmstudio-community",
+    "key": "qwen2.5-14b-instruct-mlx",
+    "display_name": "Qwen2.5 14B Instruct",
+    "architecture": "qwen2",
+    "quantization": {
+      "name": "4bit",
+      "bits_per_weight": 4
+    },
+    "size_bytes": 8325481542,
+    "params_string": "14B",
+    "max_context_length": 32768,
+    "format": "mlx",
+    "capabilities": {
+      "vision": false,
+      "trained_for_tool_use": true
+    },
+    "description": null
+  },
+  "endpoint": "http://127.0.0.1:1234/v1/chat/completions",
+  "sha256": "d93b586170a704f264f88dffa6b88a64c4129b7baeb3e0a5215f7cef0b6912c8",
+  "proposals": 581,
+  "quota": 345,
+  "tie_seed": 3865922,
+  "model_seed": null,
+  "concurrency": 1,
+  "timeout_s": 180,
+  "max_output_tokens_total": 9296,
+  "probe_excluded": "Return only the integer 73 with no other text.",
+  "rule": "Single call per proposal. No retries. Keep malformed answers and failures. Pause on a service error."
+}

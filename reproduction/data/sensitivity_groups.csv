@@ -1,0 +1,7 @@
+group,n,supported,supported_matches,direct,orbit,template_hits,selector,selector_legacy_numeric
+fast_gap_423,423,140,140,311,311,39,319,318
+reviewed_140,140,140,140,140,140,12,140,140
+fallback_283,283,0,0,171,171,27,179,178
+exclude_other_193,1015,716,661,705,832,279,778,777
+exclude_reviewed_140,1068,769,714,724,885,337,823,822
+exclude_both,995,696,641,685,812,278,758,757

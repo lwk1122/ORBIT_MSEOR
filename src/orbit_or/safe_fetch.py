@@ -17,19 +17,12 @@ import trafilatura
 
 logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Fetch whitelist — MUCH stricter than scoring whitelist.
-# Only domains with editorial control where we trust the content.
-# NO wildcards (.edu, .gov, etc.) — explicit domains only.
-# ---------------------------------------------------------------------------
 
 FETCH_WHITELIST: frozenset[str] = frozenset(
     {
-        # Wire services / major press
         "reuters.com",
         "apnews.com",
         "bbc.com",
-        # Top journals (peer-reviewed, editorial control)
         "nature.com",
         "science.org",
         "sciencedirect.com",
@@ -40,9 +33,7 @@ FETCH_WHITELIST: frozenset[str] = frozenset(
         "dl.acm.org",
         "academic.oup.com",
         "ieee.org",
-        # Preprints (user-uploaded but standardized format, low injection risk)
         "arxiv.org",
-        # Government — specific agencies only
         "www.bls.gov",
         "www.census.gov",
         "federalreserve.gov",
@@ -56,7 +47,6 @@ FETCH_WHITELIST: frozenset[str] = frozenset(
         "bis.org",
         "ecb.europa.eu",
         "nber.org",
-        # AI research labs (corporate editorial control)
         "research.google",
         "deepmind.google",
         "ai.meta.com",
@@ -66,37 +56,29 @@ FETCH_WHITELIST: frozenset[str] = frozenset(
         "allenai.org",
         "research.ibm.com",
         "machinelearning.apple.com",
-        # ML platforms (structured format, low injection risk)
         "paperswithcode.com",
         "mlcommons.org",
         "lmsys.org",
-        # Semiconductor
         "semiconductors.org",
-        # Conference proceedings
         "proceedings.neurips.cc",
         "proceedings.mlr.press",
         "aclanthology.org",
-        # Standards bodies
         "ietf.org",
         "jedec.org",
-        # NVIDIA docs
         "developer.nvidia.com",
         "docs.nvidia.com",
     }
 )
 
-MAX_RESPONSE_BYTES = 512 * 1024  # 512 KB
+MAX_RESPONSE_BYTES = 512 * 1024
 MAX_REDIRECTS = 3
-FETCH_TIMEOUT = 15.0  # seconds
+FETCH_TIMEOUT = 15.0
 USER_AGENT = (
     "Mozilla/5.0 (compatible; ORBITBot/1.0; "
     "+https://github.com/orbit-or/orbit-or)"
 )
 
 
-# ---------------------------------------------------------------------------
-# Layer 1: Business policy — pure string checks, no network I/O
-# ---------------------------------------------------------------------------
 
 
 def is_fetch_allowed(url: str) -> bool:
@@ -108,11 +90,9 @@ def is_fetch_allowed(url: str) -> bool:
     if not url:
         return False
 
-    # Block all ASCII control characters and backslashes (parser differential vectors)
     if any(ord(c) < 0x20 or ord(c) == 0x7F for c in url) or "\\" in url:
         return False
 
-    # Block percent-encoded null bytes — libraries may decode and truncate
     if "%00" in url.lower():
         return False
 
@@ -135,15 +115,12 @@ def is_fetch_allowed(url: str) -> bool:
     except UnicodeEncodeError:
         return False
 
-    # Block non-standard ports (whitelist trusts editorial content on 80/443 only)
     if parsed.port is not None and parsed.port not in (80, 443):
         return False
 
-    # Block credentials in URL (userinfo@host)
     if parsed.userinfo:
         return False
 
-    # Whitelist check — exact match, then strip www. (removeprefix, NOT lstrip)
     normalized = hostname.removeprefix("www.")
     if normalized not in FETCH_WHITELIST and hostname not in FETCH_WHITELIST:
         return False
@@ -151,9 +128,6 @@ def is_fetch_allowed(url: str) -> bool:
     return True
 
 
-# ---------------------------------------------------------------------------
-# Layer 2: safehttpx — socket-layer SSRF defense
-# ---------------------------------------------------------------------------
 
 
 async def safe_fetch_content(
@@ -190,7 +164,6 @@ async def safe_fetch_content(
                 )
                 return None
 
-            # Belt-and-suspenders: double-check the IP safehttpx returned
             if not safehttpx.is_public_ip(verified_ip):
                 logger.warning(
                     "[safe_fetch] IP validation mismatch: %s → %s",
@@ -208,7 +181,6 @@ async def safe_fetch_content(
                 async with client.stream(
                     "GET", current_url, follow_redirects=False
                 ) as resp:
-                    # --- Redirect handling (headers available, body not yet read) ---
                     if resp.status_code in (301, 302, 303, 307, 308):
                         location = resp.headers.get("location", "")
                         if not location:
@@ -222,7 +194,6 @@ async def safe_fetch_content(
                                 current_url[:60],
                             )
                             return None
-                        # Block HTTPS→HTTP downgrade
                         if (
                             parsed_url.scheme == "https"
                             and redirect_url.scheme == "http"
@@ -233,7 +204,6 @@ async def safe_fetch_content(
                                 location[:60],
                             )
                             return None
-                        # Layer 1: whitelist gate on redirect target
                         if not is_fetch_allowed(location):
                             logger.warning(
                                 "[safe_fetch] Redirect left whitelist: %s → %s",
@@ -247,7 +217,6 @@ async def safe_fetch_content(
                     if resp.status_code != 200:
                         return None
 
-                    # --- Content-Type gate (skip non-HTML) ---
                     ct = (resp.headers.get("content-type") or "").lower()
                     if ct and not any(
                         t in ct
@@ -255,7 +224,6 @@ async def safe_fetch_content(
                     ):
                         return None
 
-                    # --- Content-Length early reject ---
                     content_length = resp.headers.get("content-length")
                     if content_length:
                         try:
@@ -264,7 +232,6 @@ async def safe_fetch_content(
                         except ValueError:
                             return None
 
-                    # --- Stream body with hard byte cap ---
                     chunks: list[bytes] = []
                     total = 0
                     over_limit = False
@@ -296,7 +263,6 @@ async def safe_fetch_content(
         )
         return None
 
-    # Extract content via trafilatura
     try:
         result = trafilatura.extract(
             raw_html,

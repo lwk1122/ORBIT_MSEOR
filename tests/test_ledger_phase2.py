@@ -52,7 +52,6 @@ def entity_and_attr(topic_id):
     return eid, aid
 
 
-# --- 1. Ledger rendering ---
 
 
 def test_render_ledger_section_groups_by_entity():
@@ -137,7 +136,6 @@ def test_knowledge_guide_excludes_ledger():
     assert "[L...]" not in guide
 
 
-# --- 5. Citation pattern ---
 
 
 def test_citation_pattern_matches_L():
@@ -154,7 +152,6 @@ def test_citation_pattern_matches_all_types():
     assert ("L", "4") in matches
 
 
-# --- 6-7. Citation sanitization ---
 
 
 def test_sanitize_citations_removes_invalid_L():
@@ -177,7 +174,6 @@ def test_sanitize_citations_keeps_valid_L():
     assert removed["L"] == ()
 
 
-# --- 8-10. Uncited financial numbers ---
 
 
 def test_has_uncited_financial_numbers_detects():
@@ -197,7 +193,6 @@ def test_has_uncited_financial_numbers_no_match():
     assert result == []
 
 
-# --- 11-15. Clerk prompt parser ---
 
 
 def test_parse_clerk_output_basic(topic_id, entity_and_attr):
@@ -224,7 +219,6 @@ def test_parse_clerk_output_new_entity(topic_id, entity_and_attr):
     )
     assert len(results) == 1
     assert results[0]["type"] == "structured"
-    # New entity should have been created
     assert results[0]["entity_id"] is not None
 
 
@@ -238,7 +232,7 @@ def test_parse_clerk_output_unspecified(topic_id, entity_and_attr):
     results = parse_clerk_ledger_output(
         output, entities, attrs, topic_id, None, 3, "dreamer"
     )
-    assert len(results) == 0  # Entity 0 = UNSPECIFIED → skipped
+    assert len(results) == 0
 
 
 def test_parse_clerk_output_none():
@@ -254,7 +248,6 @@ def test_parse_clerk_output_fact_line():
     assert "PBOC" in results[0]["text"]
 
 
-# --- 16. Entity list freeze ---
 
 
 def test_entity_list_r5_freeze(topic_id, entity_and_attr):
@@ -264,13 +257,10 @@ def test_entity_list_r5_freeze(topic_id, entity_and_attr):
 
     prompt_r6 = build_clerk_ledger_extraction_prompt(topic_id, "test 6.8", "sci", 6)
     assert prompt_r6 is not None
-    # After R5, entity NEW option should not appear but attribute NEW still does
-    # Split on "Attributes" to only check entity section
     entity_section = prompt_r6.split("Attributes")[0]
     assert "NEW:" not in entity_section and "NEW. Use" not in entity_section
 
 
-# --- 17. Numerical content detection ---
 
 
 def test_message_has_numerical_content():
@@ -279,7 +269,6 @@ def test_message_has_numerical_content():
     assert _message_has_numerical_content("In Q1 2026, rate was 3.5.") is True
 
 
-# --- 18. Clerk prompt includes entities ---
 
 
 def test_build_clerk_prompt_includes_entities(topic_id, entity_and_attr):
@@ -289,7 +278,7 @@ def test_build_clerk_prompt_includes_entities(topic_id, entity_and_attr):
     assert prompt is not None
     assert "MUFG" in prompt
     assert "Forecast" in prompt
-    assert '"entity"' in prompt  # JSON format
+    assert '"entity"' in prompt
 
 
 def test_build_clerk_prompt_returns_none_empty(topic_id):
@@ -298,7 +287,6 @@ def test_build_clerk_prompt_returns_none_empty(topic_id):
     assert prompt is None
 
 
-# --- 19. Validate ledger citation IDs ---
 
 
 def test_validate_ledger_citation_ids(topic_id, entity_and_attr):
@@ -308,7 +296,6 @@ def test_validate_ledger_citation_ids(topic_id, entity_and_attr):
     assert "[L998]" in invalid
 
 
-# --- 20. Ledger entry exists ---
 
 
 def test_ledger_entry_exists(topic_id, entity_and_attr):
@@ -330,7 +317,6 @@ def test_ledger_entry_exists(topic_id, entity_and_attr):
     assert db.ledger_entry_exists(99999) is False
 
 
-# --- DB query functions ---
 
 
 def test_get_ledger_entries_with_names(topic_id, entity_and_attr):

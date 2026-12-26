@@ -10,18 +10,14 @@ def test_rerank_basic():
     
     results = rerank(query, documents)
     
-    # Check return structure
     assert len(results) == 3
     assert all(isinstance(r, tuple) and len(r) == 2 for r in results)
     
-    # Check sorting
     assert results[0][1] >= results[1][1]
     assert results[1][1] >= results[2][1]
     
-    # Check correctness: Document 1 (Paris) should be the highest
     assert results[0][0] == 1
     
-    # Check scores are normalized between 0 and 1
     assert 0.0 <= results[0][1] <= 1.0
 
 def test_rerank_empty():

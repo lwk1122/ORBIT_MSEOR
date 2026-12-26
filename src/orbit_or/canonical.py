@@ -9,9 +9,6 @@ from pydantic import BaseModel, field_validator
 logger = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------------------
-# Pydantic models — Wikidata-style structured schema
-# ---------------------------------------------------------------------------
 
 
 class Proposition(BaseModel):
@@ -57,9 +54,6 @@ class StructuredClaim(BaseModel):
     rationale_short: str = ""
 
 
-# ---------------------------------------------------------------------------
-# Canonical text rendering
-# ---------------------------------------------------------------------------
 
 
 def build_canonical_text(
@@ -76,7 +70,6 @@ def build_canonical_text(
     """
     text = f"{subject} {predicate}"
 
-    # Object
     obj: dict = {}
     if object_json:
         try:
@@ -90,7 +83,6 @@ def build_canonical_text(
         if obj.get("unit"):
             text += f" {obj['unit']}"
 
-    # Qualifiers
     quals: list[dict] = []
     if qualifiers_json:
         try:
@@ -108,7 +100,6 @@ def build_canonical_text(
         if qual_strs:
             text += f" ({', '.join(qual_strs)})"
 
-    # Attribution
     attr: dict = {}
     if attribution_json:
         try:
@@ -122,16 +113,12 @@ def build_canonical_text(
     if attr.get("claimed_by"):
         text += f" — {attr['claimed_by']}"
 
-    # Source refs
     if source_refs:
         text += " " + " ".join(f"[{r}]" for r in source_refs)
 
     return text
 
 
-# ---------------------------------------------------------------------------
-# Subject snapping — inline cosine-based entity resolution
-# ---------------------------------------------------------------------------
 
 
 def snap_subject(
@@ -199,7 +186,6 @@ def _get_existing_subjects(topic_id: int) -> list[tuple[str, list[float]]]:
                         seen.add(subj)
                         unique_subjects.append(subj)
             except Exception:
-                # Column may not exist yet
                 continue
 
     if not unique_subjects:
@@ -224,9 +210,6 @@ def _cosine_similarity(a: list[float], b: list[float]) -> float:
     return dot / (norm_a * norm_b)
 
 
-# ---------------------------------------------------------------------------
-# Pydantic validation + bounce-back helpers
-# ---------------------------------------------------------------------------
 
 
 def validate_structured_fact(data: dict) -> tuple[Optional[StructuredFact], str]:

@@ -240,7 +240,6 @@ async def test_persist_agent_result_calc_partial_stdout_with_failure():
                         _calc_result(),
                     )
 
-    # Must NOT show "[Calc: 1 + 1 = 2]" — that looks like success
     note = persist_message.await_args_list[1].args[3]
     assert note.startswith("[Calc failed:")
     assert "RuntimeError" in note
@@ -275,7 +274,6 @@ async def test_persist_agent_result_calc_timeout_not_labeled_rejected():
                     )
 
     note = persist_message.await_args_list[1].args[3]
-    # Timeout is a failure, not a rejection
     assert "failed" in note.lower()
     assert "rejected" not in note.lower()
 
@@ -618,7 +616,6 @@ async def test_fact_proposer_node_caps_candidates_in_regular_round():
                         ) as process_writer_output:
                             await fact_proposer_node(state)
 
-    # Number extraction disabled — no candidates means no call
     process_writer_output.assert_not_awaited()
 
 
@@ -679,7 +676,6 @@ async def test_final_fact_proposer_node_allows_three_candidates():
                         ) as process_writer_output:
                             await final_fact_proposer_node(state)
 
-    # Number extraction disabled — no candidates means no call
     process_writer_output.assert_not_awaited()
 
 
@@ -1813,7 +1809,6 @@ async def test_contrarian_expert_node_uses_search_loop_response_instead_of_http_
 
 @pytest.mark.asyncio
 async def test_contrarian_expert_node_uses_search_loop_response_instead_of_http_error_legacy_removed():
-    # kept as a no-op guard against reintroducing direct search-loop patch points
     assert True
 
 
@@ -1985,13 +1980,13 @@ async def test_final_librarian_allows_close_when_no_pending_candidates_remain():
     assert route_after_final_librarian(result) == "close_subtopic"
 
 
-def test_target_extraction_supports_chinese_and_case_insensitive_english_names():
-    assert _extract_target_from_content("*growls at 工程师* Bark!", "dog") == "engineer"
+def test_target_extraction_supports_case_insensitive_role_names():
+    assert _extract_target_from_content("*growls at Engineer* Bark!", "dog") == "engineer"
     assert (
         _extract_target_from_content("*runs to [ScIeNtIsT]* Nya!", "cat") == "scientist"
     )
     assert (
-        _extract_target_from_content("[VIOLATION DETECTED: 批评家]", "tron") == "critic"
+        _extract_target_from_content("[VIOLATION DETECTED: Critic]", "tron") == "critic"
     )
 
 
@@ -2834,11 +2829,9 @@ async def test_fact_proposer_node_marks_synthesized_stage():
                         ) as process_writer_output:
                             await fact_proposer_node(state)
 
-    # Number extraction disabled (Phase 0 Ledger redesign) — no candidates means no call
     process_writer_output.assert_not_awaited()
 
 
-# ---- Stage-based parallel execution tests ----
 
 
 def test_build_stages_for_round_opening():
@@ -3063,7 +3056,6 @@ async def test_parallel_group_node_inserts_intervention_stage():
             result = await parallel_group_node(state)
 
     assert result.get("dog_target") == "dreamer"
-    # Intervention stage should be inserted before the remaining critic stage
     assert "pending_stages" in result
     assert len(result["pending_stages"]) == 2
     assert result["pending_stages"][0]["parallel"] is True

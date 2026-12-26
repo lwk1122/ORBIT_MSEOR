@@ -48,8 +48,6 @@ def extract_json_any(text: str) -> dict | list | None:
             return result
     except (json.JSONDecodeError, TypeError):
         pass
-    # Merge brace and bracket candidates, sort longest-first so outer
-    # array [...] wins over inner dict {...} elements
     all_candidates = _find_json_candidates(stripped) + _find_array_candidates(stripped)
     all_candidates.sort(key=len, reverse=True)
     for candidate in all_candidates:
@@ -91,7 +89,6 @@ def extract_json_object(text: str) -> Optional[dict]:
 
     stripped = strip_markdown_fences(text)
 
-    # Try direct parse first
     try:
         result = json.loads(stripped)
         if isinstance(result, dict):
@@ -99,7 +96,6 @@ def extract_json_object(text: str) -> Optional[dict]:
     except (json.JSONDecodeError, TypeError):
         pass
 
-    # Brace-balanced fallback: try all candidates from longest to shortest
     for candidate in _find_json_candidates(stripped):
         try:
             result = json.loads(candidate)

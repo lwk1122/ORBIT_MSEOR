@@ -1,0 +1,17 @@
+source,measure,group,score_2,score_1,score_0,neither_zero,either_zero,n,exact,both_two,linear_kappa
+Table 7A,objective,A,48,0,0,,,,,,
+Table 7A,objective,B,48,0,0,,,,,,
+Table 7A,variables_domains,A,44,0,4,,,,,,
+Table 7A,variables_domains,B,44,0,4,,,,,,
+Table 7A,constraints,A,45,0,3,,,,,,
+Table 7A,constraints,B,46,1,1,,,,,,
+Table 7A,coefficients_units,A,48,0,0,,,,,,
+Table 7A,coefficients_units,B,47,0,1,,,,,,
+Table 7A,overall,A,41,0,7,,,,,,
+Table 7A,overall,B,42,2,4,,,,,,
+Table 7A,solver_consistency,A,,48,0,,,,,,
+Table 7A,solver_consistency,B,,48,0,,,,,,
+Table 7B,reference,matching,,,,36,7,43,,,
+Table 7B,reference,mismatching,,,,5,0,5,,,
+Table 7B,reference,all,,,,41,7,48,,,
+Text after Table 7,agreement,overall,,,,,,48,45,41,0.810

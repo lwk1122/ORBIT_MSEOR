@@ -24,7 +24,6 @@ from .structured_retry import retry_structured_output, usable_text_output
 
 logger = logging.getLogger(__name__)
 
-# Prevent background tasks from being garbage-collected before completion
 _background_tasks: set[asyncio.Task] = set()
 
 SUBTOPIC_CANDIDATE_COUNT = 3
@@ -546,7 +545,6 @@ async def node_open_next_subtopic(state: TopicState) -> TopicState:
     if plan_index == 0:
         analytics.capture(f"topic_{state['topic_id']}", "topic_started", {})
 
-    # Generate locked_scope for scope integrity enforcement
     try:
         from .broker import call_text
 
@@ -570,7 +568,6 @@ async def node_open_next_subtopic(state: TopicState) -> TopicState:
         if scope_resp and scope_resp.strip():
             scope_json = extract_json_object(scope_resp)
             if isinstance(scope_json, dict) and scope_json.get("entity_boundaries"):
-                # Ensure string values for prompt injection safety
                 for key in ("target_metric", "entity_boundaries", "metric_definition"):
                     val = scope_json.get(key)
                     if val is not None and not isinstance(val, str):
@@ -674,14 +671,11 @@ async def node_conclude_subtopic(state: TopicState) -> TopicState:
         {"subtopic_id": state["current_subtopic_id"]},
     )
 
-    # VIKI watchdog: scan every subtopic close, trigger processing on threshold
     try:
         from . import viki
         import asyncio
 
-        # Always scan (cheap SQL)
         issues = viki.run_watchdog(state["topic_id"])
-        # Trigger VIKI processing if: enough issues OR every 2 rounds
         open_count = viki.get_open_issue_count(state["topic_id"])
         current_round = (
             api.get_max_round_number(state["topic_id"], state["current_subtopic_id"])
@@ -715,9 +709,6 @@ async def node_topic_replan_or_close(state: TopicState) -> TopicState:
     if not topic:
         return {"topic_complete": True}
 
-    # Check replan limit — count how many replan cycles have already happened
-    # Initial plan creates the first batch of subtopics; each replan adds more.
-    # closed_count tracks completed subtopics; initial plan creates ~candidate_count.
     max_replan = topic_config.get_int(state["topic_id"], "max_replan_rounds")
     initial_batch = topic_config.get_int(state["topic_id"], "subtopic_candidate_count")
     closed_count = sum(1 for s in subtopics if s.get("status") == "Closed")
@@ -985,7 +976,6 @@ async def node_topic_conclusion(state: TopicState) -> TopicState:
             or not isinstance(conclusion_text, str)
             or not conclusion_text.strip()
         ):
-            # Fallback: synthesize from subtopic conclusions deterministically
             parts = []
             for st in subtopics:
                 c = st.get("conclusion")
@@ -999,7 +989,6 @@ async def node_topic_conclusion(state: TopicState) -> TopicState:
 
     conclusion_text = conclusion_text[:MAX_CONTENT_LEN]
 
-    # Store as Message with embedding (matching subtopic pattern)
     emb = await aget_embedding(conclusion_text)
     if emb:
         api.insert_message_with_embedding(
@@ -1019,7 +1008,6 @@ async def node_topic_conclusion(state: TopicState) -> TopicState:
             msg_type="summary",
         )
 
-    # Also store in Topic.conclusion column
     api.update_topic_conclusion(state["topic_id"], conclusion_text)
 
     return {"topic_complete": True, "next_action": "close_topic"}
@@ -1057,9 +1045,6 @@ def defer_topic_node(state: TopicState) -> TopicState:
     return {"deferred": True, "topic_complete": False}
 
 
-# ---------------------------------------------------------------------------
-# HITL pause check nodes (Phase F.2)
-# ---------------------------------------------------------------------------
 
 
 def node_hitl_plan_check(state: TopicState) -> TopicState:
@@ -1128,7 +1113,6 @@ def build_master_graph():
             "replan_or_close": "replan_or_close",
         },
     )
-    # generate_plan -> hitl_plan_check -> open_next_subtopic | defer_topic
     builder.add_conditional_edges(
         "generate_plan",
         route_after_generate_plan,
@@ -1155,7 +1139,6 @@ def build_master_graph():
         },
     )
     builder.add_edge("run_subtopic", "conclude_subtopic")
-    # conclude_subtopic -> hitl_subtopic_check -> inspect_topic_state | defer_topic
     builder.add_edge("conclude_subtopic", "hitl_subtopic_check")
     builder.add_conditional_edges(
         "hitl_subtopic_check",
@@ -1165,7 +1148,6 @@ def build_master_graph():
             "continue": "inspect_topic_state",
         },
     )
-    # replan_or_close -> hitl_replan_check -> open_next_subtopic | defer_topic
     builder.add_conditional_edges(
         "replan_or_close",
         route_after_replan,
@@ -1183,7 +1165,6 @@ def build_master_graph():
             "continue": "open_next_subtopic",
         },
     )
-    # conclude_topic -> hitl_final_check -> close_topic | defer_topic
     builder.add_edge("conclude_topic", "hitl_final_check")
     builder.add_conditional_edges(
         "hitl_final_check",

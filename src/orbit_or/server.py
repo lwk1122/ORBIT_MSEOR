@@ -133,18 +133,18 @@ MSE_STEP_ACTORS = {
 }
 TARGET_NAME_ALIASES = {
     "dreamer": "dreamer",
-    "空想家": "dreamer",
+    "\u7a7a\u60f3\u5bb6": "dreamer",
     "scientist": "scientist",
-    "科学家": "scientist",
+    "\u79d1\u5b66\u5bb6": "scientist",
     "engineer": "engineer",
-    "工程师": "engineer",
+    "\u5de5\u7a0b\u5e08": "engineer",
     "analyst": "analyst",
-    "分析师": "analyst",
+    "\u5206\u6790\u5e08": "analyst",
     "critic": "critic",
-    "批评家": "critic",
+    "\u6279\u8bc4\u5bb6": "critic",
     "contrarian": "contrarian",
-    "逆反者": "contrarian",
-    "少数派": "contrarian",
+    "\u9006\u53cd\u8005": "contrarian",
+    "\u5c11\u6570\u6d3e": "contrarian",
 }
 
 SUBTOPIC_CANDIDATE_COUNT = 4
@@ -248,7 +248,6 @@ def _normalize_message_contract(
                     for fact in raw_facts
                     if isinstance(fact, str) and fact.strip()
                 ]
-            # G.4: Extract optional formal_claim attachment
             formal_claim = parsed.get("formal_claim")
             if formal_claim and not isinstance(formal_claim, dict):
                 formal_claim = None
@@ -346,9 +345,6 @@ def _sanitize_citations_to_allowed_ids(
     return cleaned.strip(), deduped_removed
 
 
-# ---------------------------------------------------------------------------
-# Targeted sync retry — nudge agents to cite financial numbers
-# ---------------------------------------------------------------------------
 
 _FINANCIAL_NUMBER_RE = re.compile(r"\d+\.\d{3,}")
 
@@ -359,14 +355,13 @@ def _has_uncited_financial_numbers(content: str) -> list[str]:
     if not matches:
         return []
     uncited = []
-    # Split on sentence boundaries but not on decimal points within numbers
     sentences = re.split(r"(?<!\d)\.(?!\d)|(?<=\d)\.(?=\s+[A-Z])|[!?\n]", content)
     for number in matches:
         for sentence in sentences:
             if number in sentence:
                 if not re.search(r"\[(F|W|L|M|C)\d+\]", sentence):
                     uncited.append(number)
-                    break  # found uncited usage, stop checking for this number
+                    break
     return uncited
 
 
@@ -405,7 +400,6 @@ async def _targeted_sync_retry(
     if not uncited:
         return content
 
-    # Retry 1: ask to add citations (include draft so LLM can fix it)
     nums_str = ", ".join(uncited[:5])
     retry_prompt = (
         f"{prompt}\n\n"
@@ -439,12 +433,10 @@ async def _targeted_sync_retry(
         logger.warning("[%s] Sync retry 1 failed: %s", actor, exc)
         return content
 
-    # Check for fake ledger citation IDs
     invalid_ids = _validate_ledger_citation_ids(retry_content)
     if not invalid_ids:
         return retry_content
 
-    # Retry 2: fix fake IDs
     ids_str = ", ".join(invalid_ids[:5])
     retry2_prompt = (
         f"{prompt}\n\n"
@@ -476,9 +468,6 @@ async def _targeted_sync_retry(
     return retry_content
 
 
-# ---------------------------------------------------------------------------
-# Clerk ledger extraction prompt builder + parser
-# ---------------------------------------------------------------------------
 
 
 _ATTR_STRICT_DEFS = {
@@ -609,7 +598,7 @@ def _unwrap_brackets(val: str) -> str:
     """
     val = val.strip()
     if val.startswith("[") and val.endswith("]"):
-        if val.find("]") == len(val) - 1:  # first ] is the last char
+        if val.find("]") == len(val) - 1:
             return val[1:-1].strip()
     return val
 
@@ -646,7 +635,6 @@ def _resolve_entity_or_create(raw, entity_map, topic_id, round_number, _ledger):
                 confirmed=False,
             )
         return None
-    # Legacy: "NEW (Name)" format
     new_match = re.match(r"NEW\s*\(([^|]+?)\)", raw_str, re.IGNORECASE)
     if new_match:
         name = new_match.group(1).strip()
@@ -743,7 +731,6 @@ def parse_clerk_ledger_output(
     entity_map = {eid: name for eid, name in entity_list}
     attr_map = {aid: name for aid, name in attribute_list}
 
-    # Try JSON parse first (extract_json_any handles both arrays and objects)
     from .json_utils import extract_json_any
 
     parsed_json = None
@@ -768,7 +755,6 @@ def parse_clerk_ledger_output(
             _ledger,
         )
     if isinstance(parsed_json, dict):
-        # Prefer known keys, then fall back to first list value
         entries_list = None
         for key in ("records", "entries", "data", "results"):
             if isinstance(parsed_json.get(key), list):
@@ -791,7 +777,6 @@ def parse_clerk_ledger_output(
                 _ledger,
             )
 
-    # Fallback: legacy pipe-delimited format
     return _parse_pipe_delimited_ledger(
         output,
         entity_map,
@@ -833,7 +818,6 @@ def _parse_json_ledger_entries(
     for item in items:
         if not isinstance(item, dict):
             continue
-        # Qualitative entry
         if item.get("entity") is None and item.get("fact"):
             results.append({"type": "qualitative", "text": str(item["fact"])})
             continue
@@ -864,12 +848,10 @@ def _parse_json_ledger_entries(
                 _ledger,
             )
 
-        # Log CoT thought for debugging
         thought = item.get("thought")
         if thought:
             logger.debug("[ledger-cot] %s", thought)
 
-        # Config for model hyperparameters
         config = item.get("config")
         config_json_str = (
             json.dumps(config, ensure_ascii=False) if isinstance(config, dict) else None
@@ -1748,7 +1730,6 @@ def build_turn_queue_for_round(
     return phase, turns
 
 
-# Agent grouping constants for stage-based parallel execution
 BUILDERS = ["dreamer", "scientist", "engineer", "analyst"]
 CRITICS = ["critic", "contrarian"]
 
@@ -1786,7 +1767,6 @@ def build_stages_for_round(round_number: int, state: ChatState | dict | None = N
         return stages
     phase = get_phase_for_round(round_number)
     if phase == OPENING_PHASE:
-        # R1: builders + tron parallel, then critic alone
         stage1 = [_make_turn(a) for a in BUILDERS + ["tron"]]
         stage2 = [_make_turn("critic")]
         stages = [
@@ -1794,7 +1774,6 @@ def build_stages_for_round(round_number: int, state: ChatState | dict | None = N
             {"agents": stage2, "parallel": True},
         ]
     elif phase == EVIDENCE_PHASE:
-        # R2: builders + cat/tron/spectator parallel, then critics + dog parallel
         stage1 = [_make_turn(a) for a in BUILDERS + ["cat", "tron", SPECTATOR]]
         stage2 = [_make_turn(a) for a in CRITICS + ["dog"]]
         stages = [
@@ -1802,7 +1781,6 @@ def build_stages_for_round(round_number: int, state: ChatState | dict | None = N
             {"agents": stage2, "parallel": True},
         ]
     else:
-        # R3+ analysis: sequential (single stage)
         all_turns = [_make_turn(a) for a in FULL_ROSTER]
         stages = [{"agents": all_turns, "parallel": False}]
     return _apply_turn_cap(stages)
@@ -1923,7 +1901,6 @@ def _build_termination_vote_prompt(
         f"Topic: {topic_summary}",
         f"Topic Detail: {topic_detail}",
     ]
-    # DE-7: Coverage stats
     if topic_id > 0:
         try:
             fact_count = api.count_facts(topic_id)
@@ -1990,7 +1967,6 @@ async def _repair_summary_by_decomposition(
                 if not resp:
                     continue
 
-                # Strip any markdown fences just in case
                 resp = re.sub(
                     r"^```[a-zA-Z]*\n|```$", "", resp.strip(), flags=re.MULTILINE
                 ).strip()
@@ -2004,12 +1980,10 @@ async def _repair_summary_by_decomposition(
                     )
                     continue
 
-                # Check if it properly starts with the required header
                 if not resp.startswith(header):
-                    # Force the prefix if it generated useful content but forgot the header
                     if len(resp) > 20:
                         return f"{header}\n{resp}"
-                    continue  # Try again if it's completely malformed
+                    continue
 
                 return resp
             except Exception as e:
@@ -2017,7 +1991,6 @@ async def _repair_summary_by_decomposition(
                     f"[skynet] Attempt {attempt+1} failed to extract {header}: {e}"
                 )
 
-        # Ultimate fallback if both attempts fail or return garbage
         return f"{header}\nUnknown."
 
     tasks = [extract_section(header) for header in SUMMARY_SECTION_HEADERS]
@@ -2282,12 +2255,10 @@ async def _run_termination_votes(
             "parsed": parsed,
         }
 
-    # Run all voter LLM calls concurrently
     results = await asyncio.gather(
         *[_vote_one(v) for v in voters], return_exceptions=True
     )
 
-    # Serialize DB writes and logging
     records: list[dict[str, Any]] = []
     for voter, result in zip(voters, results):
         if isinstance(result, Exception):
@@ -2308,7 +2279,6 @@ async def _run_termination_votes(
         repair_used = record["repair_used"]
         repair_response = record["repair_response"]
 
-        # Extract reason safely, defaulting to empty string if missing or None
         vote_reason = parsed.get("reason") or parsed.get("override_reason") or ""
 
         api.insert_vote_record(
@@ -2808,8 +2778,6 @@ async def _maybe_run_llm_api_consult(
     )
 
 
-# Match [CODE_VERIFY: ...] — allows one level of nested brackets (e.g. [M22])
-# so agents can cite sources inside the hypothesis without breaking the regex.
 _CODE_VERIFY_RE = re.compile(r"\[CODE_VERIFY:\s*((?:[^\[\]]|\[[^\]]*\])*)\]")
 _CALC_RE = re.compile(r"\[CALC:\s*((?:[^\[\]]|\[[^\]]*\])*)\]")
 _CODE_REVIEW_RE = re.compile(
@@ -2836,19 +2804,15 @@ def _get_code_tier(state: ChatState, actor: str, turn_kind: str) -> str | None:
     if turn_kind != BASE_TURN:
         return None
     phase = state.get("phase", get_phase_for_round(state.get("round_number", 1)))
-    # Tier 2: verify
     if actor in _CODE_EXEC_ROLES and phase in (EVIDENCE_PHASE, ANALYSIS_PHASE):
         return "verify"
-    # Tier 3: review (critic only)
     if actor == "critic" and phase in (EVIDENCE_PHASE, ANALYSIS_PHASE):
         return "review"
-    # Tier 1: calc — all voting agents, all phases
     if actor in _CALC_ELIGIBLE:
         return "calc"
     return None
 
 
-# Keep old name as alias for backward compat in tests
 def should_enable_code_exec(state: ChatState, actor: str, turn_kind: str) -> bool:
     tier = _get_code_tier(state, actor, turn_kind)
     return tier in ("verify", "review")
@@ -2990,7 +2954,6 @@ def build_actor_system_prompt(
             "TURN MODE: evidence round. Review the emerging positions and strengthen, revise, or challenge them with evidence. "
             "External web search is available but optional."
         )
-        # DE-11: R1 epistemology audit
         additions.append(
             "EPISTEMIC CHECK: Review R1 proposals for circular reasoning "
             "(X because Y because X) or unfalsifiable claims (no evidence could "
@@ -3069,7 +3032,6 @@ def build_actor_system_prompt(
             "Do NOT request new code execution in this turn."
         )
 
-    # Inject locked scope if available (Phase 4: scope integrity)
     subtopic = subtopic_data or api.get_subtopic(state.get("subtopic_id", 0))
     if subtopic and subtopic.get("locked_scope"):
         try:
@@ -3085,7 +3047,6 @@ def build_actor_system_prompt(
         except (json.JSONDecodeError, TypeError):
             pass
 
-    # Inject gap search directive if this agent is boosted for gap resolution
     gap_directive = state.get("gap_search_directive")
     if gap_directive and actor == state.get("spectator_web_boost_target"):
         gap_desc = (
@@ -3099,7 +3060,6 @@ def build_actor_system_prompt(
             f"Find authoritative data (industry reports, filings). Report with [W...] citations."
         )
 
-    # DE-9: Dismissed knowledge kill list
     dismissed = api.get_dismissed_knowledge(state.get("topic_id", 0))
     if dismissed:
         kill_lines = ["DISMISSED KNOWLEDGE — Do NOT re-invoke without NEW evidence:"]
@@ -3112,14 +3072,12 @@ def build_actor_system_prompt(
             kill_lines.append(line)
         additions.append("\n".join(kill_lines))
 
-    # G.4: formal_claim Optional Attachment for convergent agents
     if actor in ("analyst", "scientist", "engineer") and phase != OPENING_PHASE:
         additions.append(_FORMAL_CLAIM_INSTRUCTIONS)
 
     return f"{base_prompt}\n\n" + "\n".join(additions)
 
 
-# G.4: Formal claim prompt text (appended to convergent agents)
 _FORMAL_CLAIM_INSTRUCTIONS = """\
 FORMAL CLAIM SUBMISSION (optional):
 If your message synthesizes a novel conclusion from verified facts, you may
@@ -3187,7 +3145,6 @@ def build_actor_prompt(
         prompt += f"{_format_message_for_prompt(message)}\n"
 
     if turn_kind == CODE_FOLLOWUP_TURN:
-        # Inject code evidence results into the task
         code_results_text = state.get("_code_followup_context", "")
         task = (
             f"You ran computational experiments this turn. Here are the results:\n{code_results_text}\n\n"
@@ -3464,9 +3421,6 @@ def build_clerk_sourced_fact_prompt(
     return f"{PROMPTS['fact_proposer']}\n\nContext:\n{prompt}"
 
 
-# ---------------------------------------------------------------------------
-# G.4: Formal claim quality gates
-# ---------------------------------------------------------------------------
 
 _VAGUE_TERMS_RE = re.compile(
     r"\b(competitiv\w*|meaningful\w*|significan\w*|sufficien\w*|insufficien\w*|better|worse)\b",
@@ -3501,11 +3455,9 @@ def validate_formal_claim(claim: dict) -> dict:
     if not isinstance(scope_tags, list):
         scope_tags = []
 
-    # Gate 0: content-like validation
     if not conclusion or len(conclusion.strip()) < 10:
         return {"passed": False, "error": "conclusion is too short (min 10 chars)"}
 
-    # Gate 2: Vague terms without quantification (check ALL matches)
     for match in _VAGUE_TERMS_RE.finditer(conclusion):
         term_pos = match.start()
         nearby = conclusion[max(0, term_pos - 30) : term_pos + 30 + len(match.group())]
@@ -3515,7 +3467,6 @@ def validate_formal_claim(claim: dict) -> dict:
                 "error": f"Vague term '{match.group()}' used without quantification in conclusion",
             }
 
-    # Gate 3: Scope completeness for comparisons
     if claim_type == "comparison":
         if not any(isinstance(t, str) and t.startswith("dataset:") for t in scope_tags):
             return {
@@ -3523,7 +3474,6 @@ def validate_formal_claim(claim: dict) -> dict:
                 "error": "comparison claim requires 'dataset:...' in scope_tags",
             }
 
-    # Gate 4: Uncertainty — evidence_strength required and in range
     if evidence_strength is None:
         return {"passed": False, "error": "evidence_strength (1-10) is required"}
     if not isinstance(evidence_strength, (int, float)) or not (
@@ -3543,7 +3493,6 @@ def validate_formal_claim(claim: dict) -> dict:
                 "error": "scope_breadth must be a number between 1 and 10",
             }
 
-    # Gate 6: Evidence-gap circularity
     if "absence" in conclusion.lower() or "no benchmark" in conclusion.lower():
         inference = claim.get("inference_logic", "")
         if not isinstance(inference, str):
@@ -3554,14 +3503,12 @@ def validate_formal_claim(claim: dict) -> dict:
                 "error": "evidence-gap claims require substantive inference_logic explaining what was searched",
             }
 
-    # Validate claim_type
     if claim_type and claim_type not in _VALID_CLAIM_TYPES:
         return {
             "passed": False,
             "error": f"claim_type must be one of {sorted(_VALID_CLAIM_TYPES)}",
         }
 
-    # Validate falsification format (should have metric + threshold)
     if falsification and not re.search(r"\d", falsification):
         return {
             "passed": False,
@@ -3582,7 +3529,6 @@ def process_formal_claim(
 
     Returns candidate_id or None.
     """
-    # Sanitize premise_fact_ids: coerce to list of ints
     raw_ids = claim.get("premise_fact_ids", [])
     if not isinstance(raw_ids, list):
         raw_ids = []
@@ -3614,7 +3560,6 @@ def process_formal_claim(
         scope_breadth=claim.get("scope_breadth"),
         submitted_by=actor,
     )
-    # Flag message so clerk skips it
     with db.get_db() as conn:
         conn.execute("UPDATE Message SET has_formal_claim = 1 WHERE id = ?", (msg_id,))
     logger.info(
@@ -3689,7 +3634,6 @@ def build_librarian_prompt(
     if candidate.get("source_excerpt"):
         prompt += f"Source Excerpt: {candidate['source_excerpt']}\n"
 
-    # Inject full code + stdout for code_evidence candidates
     candidate_type = candidate.get("candidate_type", "sourced_claim")
     if candidate_type == "code_evidence" and candidate.get("source_refs_json"):
         try:
@@ -3777,7 +3721,6 @@ def build_claim_review_prompt(
         f"Claim Candidate ID: {candidate['id']}\n"
         f"Claim Candidate: {candidate['candidate_text']}\n"
     )
-    # G.4 structured claim fields (if present)
     _g4_display = [
         ("claim_type", "Claim Type"),
         ("scope_tags", "Scope Tags"),
@@ -4115,8 +4058,6 @@ async def _run_fact_proposer_pass(state: ChatState, force: bool = False) -> dict
     fact_provider = _resolve_stage_provider(state, "fact_provider")
     web_provider = _resolve_stage_provider(state, "web_provider")
 
-    # Number extraction disabled in Phase 0 (Ledger RAG redesign).
-    # Regex number extraction caused 62% of fact inflation in Topic 2.
 
     sourced_prompt = build_clerk_sourced_fact_prompt(
         state,
@@ -4332,7 +4273,6 @@ async def _run_librarian_pass(
             result = await apply_librarian_review(state["topic_id"], candidate, review)
             review_results.append(result)
 
-            # Code evidence retry: if Librarian rejected, re-run with feedback
             if (
                 result["decision"] == "reject"
                 and candidate.get("candidate_type") == "code_evidence"
@@ -4374,7 +4314,6 @@ async def _run_librarian_pass(
                                     retry_result.code_evidence_id
                                     and retry_result.success
                                 ):
-                                    # Create a new FactCandidate for the retry
                                     retry_text = (
                                         f"Code verification (retry) of: {old_ev['hypothesis']}\n"
                                         f"Result: {'PASSED' if retry_result.success else 'FAILED'}\n"
@@ -4765,7 +4704,6 @@ async def _run_single_agent_turn(state: ChatState, actor: str, turn_kind: str) -
     messages = api.get_messages(
         state["topic_id"], subtopic_id=state["subtopic_id"], limit=6
     )
-    # AR-4: Sparse communication — filter messages by role visibility
     visibility = ROLE_VISIBILITY.get(actor)
     if visibility is not None:
         messages = [m for m in messages if m.get("sender") in visibility]
@@ -4830,7 +4768,6 @@ async def _run_single_agent_turn(state: ChatState, actor: str, turn_kind: str) -
         latest_summary=latest_summary,
     )
 
-    # Model call depending on role and phase
     search_failed = False
     search_evidence: Sequence[SearchEvidenceItem] = ()
     if should_enable_web_search(state, actor, turn_kind):
@@ -4902,7 +4839,6 @@ async def _run_single_agent_turn(state: ChatState, actor: str, turn_kind: str) -
                 }
             )
 
-    # Spectator: return parsed focus data, no persistence needed
     if actor == SPECTATOR:
         parsed_focus = _normalize_focus_contract(resp_text)
         return {
@@ -4917,7 +4853,6 @@ async def _run_single_agent_turn(state: ChatState, actor: str, turn_kind: str) -
             "search_failed": search_failed,
         }
 
-    # Non-spectator: parse message contract and sanitize citations
     fallback_confidence = (
         DEGRADED_OPERATION_CONFIDENCE if (rag_degraded or search_failed) else None
     )
@@ -4951,7 +4886,6 @@ async def _run_single_agent_turn(state: ChatState, actor: str, turn_kind: str) -
             removed_citations["A"],
             removed_citations["E"],
         )
-    # Targeted sync retry for non-NPC agents with uncited financial numbers
     from .agents import is_npc
 
     if not is_npc(actor) and actor != SPECTATOR:
@@ -4959,7 +4893,6 @@ async def _run_single_agent_turn(state: ChatState, actor: str, turn_kind: str) -
             content, state.get("round_number", 0), system_prompt, prompt, actor, state
         )
         if retried_content != content:
-            # Re-sanitize: retry may have introduced new citations
             content, retry_removed = _sanitize_citations_to_allowed_ids(
                 retried_content,
                 knowledge_blocks=citation_knowledge_blocks,
@@ -4989,7 +4922,6 @@ async def _run_single_agent_turn(state: ChatState, actor: str, turn_kind: str) -
             PARSER_FAILURE_CONFIDENCE,
         )
 
-    # Extract targets from content
     targets: dict[str, str] = {}
     if turn_kind == BASE_TURN and actor in ("dog", "cat", "tron"):
         target = _extract_target_from_content(content, actor)
@@ -5006,11 +4938,9 @@ async def _run_single_agent_turn(state: ChatState, actor: str, turn_kind: str) -
         "targets": targets,
         "rag_degraded": rag_degraded,
         "search_failed": search_failed,
-        # Carried for persistence
         "topic": topic,
         "subtopic": subtopic,
         "rag_context": rag_context,
-        # G.4: Optional formal claim attachment
         "formal_claim": parsed.get("formal_claim"),
         "mse_artifact_update": parsed.get("mse_artifact_update"),
     }
@@ -5041,7 +4971,6 @@ def _format_calc_note(expr: str, calc_result: Any) -> str:
     if success and stdout_val:
         return f"[Calc: {expr} = {stdout_val}]"
 
-    # Distinguish rejection (validation failed, never ran) from runtime failures
     if stderr_val:
         if stderr_val.startswith("Calc rejected:"):
             return f"[Calc rejected: {expr} -> {stderr_val}]"
@@ -5138,7 +5067,6 @@ async def _persist_agent_result(state: ChatState, result: dict) -> list[int]:
         turn_kind=turn_kind,
     )
 
-    # G.4: Process optional formal_claim attachment
     formal_claim = result.get("formal_claim")
     if formal_claim and isinstance(formal_claim, dict):
         gate_result = validate_formal_claim(formal_claim)
@@ -5162,7 +5090,6 @@ async def _persist_agent_result(state: ChatState, result: dict) -> list[int]:
                 actor,
                 gate_result.get("error"),
             )
-            # Silent degradation: clerk will sweep this message later
 
     await asyncio.to_thread(_persist_mse_artifact_update, state, result, msg_id)
 
@@ -5176,7 +5103,6 @@ async def _persist_agent_result(state: ChatState, result: dict) -> list[int]:
             search_evidence=result["search_evidence"],
         )
 
-    # Three-tier code execution
     tier = _get_code_tier(state, actor, turn_kind)
     if not tier:
         return []
@@ -5193,7 +5119,6 @@ async def _persist_agent_result(state: ChatState, result: dict) -> list[int]:
     rag_ctx = result.get("rag_context") or ""
     code_provider = _resolve_topic_provider(topic_id, "code_provider")
 
-    # Tier 1: CALC — inline, no LLM, no FactCandidate
     calc_exprs = _extract_calc_requests(content)
     for expr in calc_exprs:
         try:
@@ -5222,7 +5147,6 @@ async def _persist_agent_result(state: ChatState, result: dict) -> list[int]:
         except Exception as exc:
             logger.warning("[CALC] Calc execution failed for %s: %s", actor, exc)
 
-    # Tier 2: CODE_VERIFY — full loop + FactCandidate + follow-up eligible
     if tier == "verify":
         hypotheses = _extract_code_verify_requests(content)
         for hypothesis in hypotheses:
@@ -5295,7 +5219,6 @@ async def _persist_agent_result(state: ChatState, result: dict) -> list[int]:
                         logger.warning(
                             "[CodeSandbox] Failed to create fact candidate: %s", exc
                         )
-                    # CE-1: extract structured Ledger + FactCandidates from code output
                     if code_result.success:
                         try:
                             from .evidence_parser import extract_from_code_evidence
@@ -5327,7 +5250,6 @@ async def _persist_agent_result(state: ChatState, result: dict) -> list[int]:
                     "[CODE_VERIFY] Code execution failed for %s: %s", actor, exc
                 )
 
-    # Tier 3: CODE_REVIEW — critic only, max 1
     if tier == "review":
         review_req = _extract_code_review_request(content)
         if review_req:
@@ -5390,7 +5312,6 @@ async def _persist_agent_result(state: ChatState, result: dict) -> list[int]:
                     "[CODE_REVIEW] Code review failed for %s: %s", actor, exc
                 )
 
-    # Tier 4: CODE_VERIFY_GRID — multi-seed/size sweep, requires PASSED Full evidence
     if tier == "verify" and actor in _CODE_EXEC_ROLES:
         grid_req = _extract_code_grid_request(content)
         if grid_req:
@@ -5411,12 +5332,10 @@ async def _persist_agent_result(state: ChatState, result: dict) -> list[int]:
                         f"{grid_result.rendered_results}"
                     )
                 else:
-                    # Grid failed before DB persistence — still notify the agent
                     code_note = (
                         f"\n\n[Grid FAILED] Sweep of E{full_eid}: "
                         f"{grid_result.rendered_results or grid_result.stderr or 'Unknown error'}"
                     )
-                # Always persist the result message so the agent sees feedback
                 await api.persist_message(
                     topic_id,
                     subtopic_id,
@@ -5452,7 +5371,6 @@ async def _persist_agent_result(state: ChatState, result: dict) -> list[int]:
                             exc,
                         )
                     code_evidence_ids.append(grid_result.code_evidence_id)
-                    # CE-1: extract structured Ledger entries from grid output
                     if grid_result.success:
                         try:
                             from .evidence_parser import extract_from_code_evidence
@@ -5498,7 +5416,6 @@ async def expert_node(state: ChatState) -> dict:
 
     updates: dict = {"current_actor": "", "current_turn_kind": ""}
 
-    # Handle spectator (no persistence needed)
     if result.get("spectator_data"):
         parsed_focus = result["spectator_data"]
         if parsed_focus["parsed_ok"]:
@@ -5514,7 +5431,6 @@ async def expert_node(state: ChatState) -> dict:
         logger.error("[expert_node] Failed to persist %s result: %s", actor, exc)
         return updates
 
-    # Code follow-up turn
     if code_evidence_ids and turn_kind == BASE_TURN:
         try:
             followup_ctx = _build_code_followup_context(code_evidence_ids)
@@ -5527,7 +5443,6 @@ async def expert_node(state: ChatState) -> dict:
         except Exception as exc:
             logger.warning("[expert_node] Code follow-up for %s failed: %s", actor, exc)
 
-    # Peanut gallery targeting logic
     _clear_consumed_extra_target(turn_kind, updates)
     if turn_kind == BASE_TURN and actor == state.get("spectator_target"):
         updates["spectator_target"] = None
@@ -5553,7 +5468,6 @@ def _extract_evidence_gaps_section(summary_text: str) -> str:
             in_gaps = True
             continue
         if in_gaps:
-            # Stop at next major section header (## or known summary headers)
             stripped = line.strip()
             if stripped.startswith("##") or any(
                 stripped.upper().startswith(h.rstrip(":").upper())
@@ -5652,18 +5566,15 @@ async def audience_summary_node(state: ChatState) -> dict:
     )
     content = parsed["content"]
     if not _has_required_summary_sections(content):
-        # Attempt to repair the malformed summary using decomposition
         content = await _repair_summary_by_decomposition(
             content, provider=control_provider
         )
-        # Final sanity check: if the repair also fails to produce the headers, then degrade.
         if not _has_required_summary_sections(content):
             logger.warning(
                 "[skynet] Decomposition repair failed to produce required sections; using degraded fallback."
             )
             content = _build_degraded_audience_summary(state, messages)
 
-    # Embed the summary for future cyclicality detection
     emb = await aget_embedding(content)
     if emb:
         msg_id = api.insert_message_with_embedding(
@@ -5692,7 +5603,6 @@ async def audience_summary_node(state: ChatState) -> dict:
         "last_summary_round": current_round,
     }
 
-    # --- Gap-triggered search (Phase 5) ---
     if current_round >= 3:
         try:
             gaps_text = _extract_evidence_gaps_section(content)
@@ -5708,7 +5618,6 @@ async def audience_summary_node(state: ChatState) -> dict:
             if not isinstance(new_gaps, list):
                 new_gaps = []
 
-            # Track rounds_active and gap_search_attempts
             prev_map = {g.get("id"): g for g in prev_gaps if isinstance(g, dict)}
             active_gaps: list[dict] = []
             for g in persistent + new_gaps:
@@ -5725,18 +5634,14 @@ async def audience_summary_node(state: ChatState) -> dict:
                     }
                 )
 
-            # Remove unresolvable gaps (searched but no new facts came)
             active_gaps = [g for g in active_gaps if g.get("search_attempts", 0) < 2]
 
             updates["active_evidence_gaps"] = active_gaps
 
-            # Auto-boost: if persistent gaps exist and no active gap search
             was_gap_search = state.get("gap_search_active", False)
             if was_gap_search:
-                # Previous gap search round completed — reset
                 updates["gap_search_active"] = False
                 updates["gap_search_directive"] = None
-                # Increment search_attempts for the gap that was searched
                 prev_directive = state.get("gap_search_directive")
                 if prev_directive and isinstance(prev_directive, dict):
                     for g in active_gaps:
@@ -5804,7 +5709,6 @@ async def audience_termination_check_node(state: ChatState) -> dict:
     if not topic or not subtopic:
         return {"subtopic_exhausted": True}
 
-    # --- Circuit breaker: cognitive yield via fact count ---
     current_fact_count = api.count_facts(
         state["topic_id"], subtopic_id=state.get("subtopic_id")
     )
@@ -5837,7 +5741,6 @@ async def audience_termination_check_node(state: ChatState) -> dict:
     for m in messages:
         ctx += f"{_format_message_for_prompt(m)}\n"
 
-    # Find the most recent summary we just posted to use as a search query
     recent_summary = ""
     for message in reversed(messages):
         if message.get("msg_type") == "summary":
@@ -5849,7 +5752,6 @@ async def audience_termination_check_node(state: ChatState) -> dict:
     if recent_summary:
         query_emb = await aget_embedding(recent_summary)
         if query_emb:
-            # Search for past summaries (limit 3 to avoid prompt bloat)
             past_summaries = api.search_messages_hybrid(
                 state["topic_id"],
                 recent_summary,
@@ -5865,7 +5767,6 @@ async def audience_termination_check_node(state: ChatState) -> dict:
             if past_summaries:
                 historical_context = "\n=== HISTORICAL SUMMARIES ===\n"
                 for ps in past_summaries:
-                    # Skip if it's the exact same recent summary (distance ~ 0)
                     if ps.get("distance", 1.0) > 0.05:
                         historical_context += f"Past Conclusion: {ps['content']}\n"
                     if ps.get("distance", 1.0) <= LOOP_WARNING_DISTANCE:
@@ -5940,7 +5841,6 @@ async def audience_termination_check_node(state: ChatState) -> dict:
             turn_kind=AUDIENCE_WARNING_TURN,
         )
 
-    # Shift fact counters for circuit breaker
     if is_done:
         analytics.capture(
             f"topic_{state['topic_id']}",
@@ -5967,7 +5867,6 @@ def route_after_round(state: ChatState) -> str:
 
 def setup_next_round_node(state: ChatState) -> dict:
     """Prepares the next round using stage-based execution plan."""
-    # Phase C: JTMS sweep at round boundary
     try:
         from .jtms import jtms_sweep
 
@@ -5991,7 +5890,6 @@ def setup_next_round_node(state: ChatState) -> dict:
         else get_phase_for_round(next_round)
     )
     pending_stages = build_stages_for_round(next_round, state)
-    # Also keep pending_turns for backward compatibility with recovery logic
     _, pending_turns = build_turn_queue_for_round(state, next_round)
     return {
         "pending_turns": pending_turns,
@@ -6094,7 +5992,6 @@ async def parallel_group_node(state: ChatState) -> dict:
             continue
         if result.get("no_topic"):
             continue
-        # Handle spectator (no persistence)
         if result.get("spectator_data"):
             parsed_focus = result["spectator_data"]
             if parsed_focus["parsed_ok"]:
@@ -6112,14 +6009,12 @@ async def parallel_group_node(state: ChatState) -> dict:
             )
             continue
 
-        # Collect code evidence for follow-up turns
         if code_evidence_ids and turn.get("turn_kind", BASE_TURN) == BASE_TURN:
             _pending_followups.append((turn["actor"], code_evidence_ids))
 
         if result.get("targets"):
             collected_targets.update(result["targets"])
 
-    # Schedule code follow-up turns for agents that produced code evidence
     for followup_actor, eids in _pending_followups:
         try:
             followup_ctx = _build_code_followup_context(eids)
@@ -6135,7 +6030,6 @@ async def parallel_group_node(state: ChatState) -> dict:
             )
 
     updates: dict = {"current_stage": None}
-    # Apply target state
     for key in (
         "dog_target",
         "cat_target",
@@ -6146,7 +6040,6 @@ async def parallel_group_node(state: ChatState) -> dict:
         if key in collected_targets:
             updates[key] = collected_targets[key]
 
-    # Build intervention stages from extracted targets
     intervention_turns = _build_intervention_turns(collected_targets)
     if intervention_turns:
         remaining = list(state.get("pending_stages", []))
@@ -6200,7 +6093,6 @@ async def sequential_group_node(state: ChatState) -> dict:
             logger.error("[sequential] Failed to persist %s result: %s", actor, exc)
             continue
 
-        # Code follow-up turn: let the agent interpret its own results
         if code_evidence_ids and turn_kind == BASE_TURN:
             try:
                 followup_ctx = _build_code_followup_context(code_evidence_ids)
@@ -6218,7 +6110,6 @@ async def sequential_group_node(state: ChatState) -> dict:
                     "[sequential] Code follow-up for %s failed: %s", actor, exc
                 )
 
-        # Schedule interventions immediately (before next base turn)
         if result.get("targets"):
             intervention_turns = _build_intervention_turns(result["targets"])
             for iturn in intervention_turns:
@@ -6252,7 +6143,6 @@ async def drain_daemon_node(state: ChatState) -> dict:
 def build_graph():
     builder = StateGraph(ChatState)
 
-    # 1. Stage-based Expert Loop
     builder.add_node("bootstrap_fact_intake_node", bootstrap_fact_intake_node)
     builder.add_node("stage_dispatcher", stage_dispatcher_node)
     builder.add_node("parallel_group", parallel_group_node)
@@ -6270,7 +6160,6 @@ def build_graph():
     builder.add_edge("parallel_group", "stage_dispatcher")
     builder.add_edge("sequential_group", "stage_dispatcher")
 
-    # 2. End of Round Logic
     builder.add_node("writer_node", writer_node)
     builder.add_node("audience_summary_node", audience_summary_node)
     builder.add_node("audience_termination_check_node", audience_termination_check_node)
@@ -6294,7 +6183,6 @@ def build_graph():
     builder.add_edge("drain_daemon_node", "close_subtopic_node")
     builder.add_edge("close_subtopic_node", END)
 
-    # Entry point
     builder.add_edge(START, "bootstrap_fact_intake_node")
     builder.add_edge("bootstrap_fact_intake_node", "stage_dispatcher")
 
@@ -6304,7 +6192,6 @@ def build_graph():
 async def run_subtopic_graph(topic_id: int, subtopic_id: int, plan_id: int = 0):
     graph = build_graph()
 
-    # Attempt to recover last state from DB
     messages = api.get_messages(topic_id, subtopic_id=subtopic_id, limit=100)
     initial_round = 1
     spoken_this_round = set()
@@ -6314,7 +6201,6 @@ async def run_subtopic_graph(topic_id: int, subtopic_id: int, plan_id: int = 0):
     last_summary_round = None
 
     if messages:
-        # Filter for standard messages that have a round number
         round_msgs = [
             m
             for m in messages
@@ -6327,8 +6213,6 @@ async def run_subtopic_graph(topic_id: int, subtopic_id: int, plan_id: int = 0):
             except (ValueError, TypeError):
                 initial_round = 1
 
-            # Find all (sender, turn_kind) pairs in the current recovered round
-            # Fix: m.get("turn_kind") or BASE_TURN to correctly match "base" if NULL in DB
             spoken_this_round = set()
             for m in round_msgs:
                 try:
@@ -6345,8 +6229,6 @@ async def run_subtopic_graph(topic_id: int, subtopic_id: int, plan_id: int = 0):
                 spoken_this_round,
             )
 
-        # Recover last round markers for NPC nodes to avoid duplicates.
-        # Since messages are from api.get_messages (id ASC), reversed(messages) gives us the latest first.
         for m in reversed(messages):
             try:
                 r = (
@@ -6368,8 +6250,6 @@ async def run_subtopic_graph(topic_id: int, subtopic_id: int, plan_id: int = 0):
             if t == AUDIENCE_SUMMARY_TURN and last_summary_round is None:
                 last_summary_round = r
 
-            # Final fact proposer usually happens at the end of subtopic (Close)
-            # but we check for any messages from it
             if (
                 m["sender"] == "fact_proposer"
                 and m.get("msg_type") == "summary"
@@ -6393,7 +6273,6 @@ async def run_subtopic_graph(topic_id: int, subtopic_id: int, plan_id: int = 0):
     _, pending_turns = build_turn_queue_for_round(seed_state, initial_round)
     pending_stages = build_stages_for_round(initial_round, seed_state)
 
-    # Filter pending stages/turns to exclude agents who already spoke this round
     if spoken_this_round:
         pending_turns = [
             t
@@ -6476,7 +6355,6 @@ async def run_server_loop():
     db.init_db()
     from .master_graph import build_master_graph
 
-    # Try to set up code execution sandbox (non-fatal if Docker unavailable)
     try:
         sandbox_ok = await asyncio.to_thread(ensure_sandbox)
         if sandbox_ok:
@@ -6495,7 +6373,6 @@ async def run_server_loop():
         while True:
             topic = api.get_current_topic()
 
-            # Active topic: run orchestration
             if topic and topic["status"] in ("Started", "Running"):
                 logger.info("Triggering topic-level orchestration graph...")
                 result = await master_graph.ainvoke(
@@ -6508,13 +6385,11 @@ async def run_server_loop():
                     await asyncio.sleep(10)
                 continue
 
-            # Paused topic: wait for user to resume
             if topic and topic["status"] == "Paused":
                 logger.info("Topic is Paused. Sleeping.")
                 await asyncio.sleep(10)
                 continue
 
-            # No active topic: check queue for next topic (F.5)
             next_topic = db.start_next_queued_topic()
             if next_topic:
                 logger.info("Auto-starting queued topic %d", next_topic["id"])

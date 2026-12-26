@@ -21,9 +21,6 @@ from orbit_or.canonical import (
 from orbit_or.librarian_processor import apply_librarian_review
 
 
-# ---------------------------------------------------------------------------
-# Fact Gate tests
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -159,9 +156,6 @@ async def test_fact_gate_accepts_code_evidence():
     assert result["accepted_fact_id"] == 22
 
 
-# ---------------------------------------------------------------------------
-# Synthesized redirect tests
-# ---------------------------------------------------------------------------
 
 
 def test_synthesized_redirect_to_claim():
@@ -178,9 +172,6 @@ def test_synthesized_redirect_to_claim():
     assert "atomic" in prompt.lower()
 
 
-# ---------------------------------------------------------------------------
-# Canonical text generation tests
-# ---------------------------------------------------------------------------
 
 
 def test_canonical_text_generation():
@@ -215,15 +206,12 @@ def test_canonical_text_with_none_fields():
     assert text == "Fed raised rates"
 
 
-# ---------------------------------------------------------------------------
-# Subject snapping tests
-# ---------------------------------------------------------------------------
 
 
 def test_subject_snapping_synonyms():
     """Cosine similarity > 0.92 should snap to existing canonical."""
     emb_a = [1.0, 0.0, 0.0]
-    emb_b = [0.99, 0.1, 0.0]  # very similar
+    emb_b = [0.99, 0.1, 0.0]
 
     with patch("orbit_or.embedding.get_embedding", return_value=emb_a):
         with patch(
@@ -238,7 +226,7 @@ def test_subject_snapping_synonyms():
 def test_subject_snapping_distinct():
     """Distinct entities should NOT be snapped."""
     emb_nvidia = [1.0, 0.0, 0.0]
-    emb_cuda = [0.0, 1.0, 0.0]  # orthogonal
+    emb_cuda = [0.0, 1.0, 0.0]
 
     with patch("orbit_or.embedding.get_embedding", return_value=emb_nvidia):
         with patch(
@@ -255,9 +243,6 @@ def test_subject_snapping_empty():
     assert snap_subject("  ", topic_id=1) == "  "
 
 
-# ---------------------------------------------------------------------------
-# Pydantic validation tests
-# ---------------------------------------------------------------------------
 
 
 def test_pydantic_validation_bounceback():
@@ -278,7 +263,6 @@ def test_pydantic_validation_bounceback():
     assert err == ""
     assert fact.proposition.subject_entity == "MUFG Research"
 
-    # Invalid: missing required fields
     invalid_data = {"proposition": {"subject_entity": "", "predicate": "test"}}
     fact2, err2 = validate_structured_fact(invalid_data)
     assert fact2 is None
@@ -335,14 +319,10 @@ def test_structured_claim_to_columns():
     assert cols["polarity"] == "positive"
 
 
-# ---------------------------------------------------------------------------
-# Atomic claim rejection test
-# ---------------------------------------------------------------------------
 
 
 def test_atomic_claim_rejection():
     """Compound claims should fail Pydantic validation or be filtered."""
-    # This tests that compound predicates can be detected
     compound_data = {
         "proposition": {
             "subject_entity": "PBOC",
@@ -350,17 +330,11 @@ def test_atomic_claim_rejection():
         },
         "polarity": "positive",
     }
-    # Pydantic accepts this (validation is at LLM level), but the prompt enforces atomicity
     claim, _ = validate_structured_claim(compound_data)
-    # The claim itself is valid pydantic-wise; atomicity is enforced at the prompt level
     assert claim is not None
-    # Check that the predicate contains compound markers
     assert "but" in claim.proposition.predicate or "and" in claim.proposition.predicate
 
 
-# ---------------------------------------------------------------------------
-# Evidence sentinel test
-# ---------------------------------------------------------------------------
 
 
 def test_evidence_sentinel():
@@ -372,9 +346,6 @@ def test_evidence_sentinel():
         assert count == 0
 
 
-# ---------------------------------------------------------------------------
-# ToolTrace test
-# ---------------------------------------------------------------------------
 
 
 def test_tool_trace_insert():
@@ -382,7 +353,6 @@ def test_tool_trace_insert():
     from orbit_or import db
 
     db.init_db()
-    # Create a topic to satisfy FK constraint
     with db.get_db() as conn:
         cursor = conn.execute(
             "INSERT INTO Topic (summary, detail, status) VALUES (?, ?, ?)",
@@ -399,9 +369,6 @@ def test_tool_trace_insert():
     assert trace_id > 0
 
 
-# ---------------------------------------------------------------------------
-# DB structured columns test
-# ---------------------------------------------------------------------------
 
 
 def test_db_structured_columns():
@@ -425,9 +392,6 @@ def test_db_structured_columns():
         assert "polarity" in claim_cols
 
 
-# ---------------------------------------------------------------------------
-# Daemon fact extraction from web evidence
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -493,9 +457,6 @@ async def test_daemon_fact_extraction_from_web_evidence():
     assert call_kwargs.kwargs["fact_stage"] == "web_extracted"
 
 
-# ---------------------------------------------------------------------------
-# Cosine similarity edge cases
-# ---------------------------------------------------------------------------
 
 
 def test_cosine_similarity():
@@ -506,14 +467,8 @@ def test_cosine_similarity():
     assert _cosine_similarity([0, 0, 0], [1, 0, 0]) == 0.0
 
 
-# ===========================================================================
-# Phase A.2 Tests: Search Dedup + Domain Scoring + Merged Extraction
-# ===========================================================================
 
 
-# ---------------------------------------------------------------------------
-# Domain scoring — new domains
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -525,9 +480,9 @@ def test_cosine_similarity():
         ("semanticscholar.org", 0.70),
         ("github.com", 0.60),
         ("en.wikipedia.org", 0.60),
-        ("medium.com", 0.4),  # unknown → default
-        ("youtube.com", 0.4),  # unknown → default
-        ("oxford.ac.uk", 0.65),  # .ac.uk wildcard
+        ("medium.com", 0.4),
+        ("youtube.com", 0.4),
+        ("oxford.ac.uk", 0.65),
         ("huggingface.co", 0.75),
         ("llm-stats.com", 0.70),
         ("artificialanalysis.ai", 0.70),
@@ -555,9 +510,6 @@ def test_domain_scoring_new_domains(domain, expected):
     assert score_domain(domain) == pytest.approx(expected)
 
 
-# ---------------------------------------------------------------------------
-# URL dedup
-# ---------------------------------------------------------------------------
 
 
 def test_url_dedup_returns_existing_id():
@@ -599,9 +551,6 @@ def test_url_dedup_returns_existing_id():
     assert id1 == id2
 
 
-# ---------------------------------------------------------------------------
-# Snippet dedup
-# ---------------------------------------------------------------------------
 
 
 def test_snippet_dedup_different_url():
@@ -644,24 +593,15 @@ def test_snippet_dedup_different_url():
     assert id1 == id2
 
 
-# ---------------------------------------------------------------------------
-# Search query prompt rules
-# ---------------------------------------------------------------------------
 
 
 def test_search_query_prompt_has_naming_rules():
     """Verify _decide_search_query system prompt contains full name rules."""
     from orbit_or.broker import SEARCH_QUERY_SENTINEL
 
-    # We can't easily call _decide_search_query_with_retry (async + LLM),
-    # but we can check the template is built correctly by inspecting constants.
-    # The real test is that the prompt string is assembled in the function.
     assert SEARCH_QUERY_SENTINEL == "NO_SEARCH"
 
 
-# ---------------------------------------------------------------------------
-# Unified extraction
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -727,7 +667,6 @@ async def test_unified_extraction_produces_both():
                                     "orbit_or.evidence_parser._ledger.get_attribute_numbered_list",
                                     return_value=[(1, "USD/CNY forecast")],
                                 ):
-                                    # Mock the server.parse_clerk_ledger_output to return structured entries
                                     with patch(
                                         "orbit_or.evidence_parser.extract_all_from_evidence.__module__",
                                         create=True,
@@ -737,7 +676,6 @@ async def test_unified_extraction_produces_both():
                                         extract_all_from_evidence,
                                     )
 
-                                    # Mock parse_clerk_ledger_output
                                     mock_ledger_entry = {
                                         "type": "structured",
                                         "topic_id": 1,
@@ -767,7 +705,6 @@ async def test_unified_extraction_produces_both():
     assert fact_ids[0] == 200
     create_fc.assert_called_once()
     assert create_fc.call_args.kwargs["fact_stage"] == "web_extracted"
-    # Structured columns should be passed
     assert create_fc.call_args.kwargs.get("subject") == "MUFG Research"
 
 
@@ -825,14 +762,10 @@ async def test_unified_extraction_fallback():
                                 1, 1, web_row, current_round=1
                             )
 
-    # Fallback should still produce ledger results
     assert len(ledger_results) >= 1
-    assert fact_ids == []  # no facts from old format
+    assert fact_ids == []
 
 
-# ---------------------------------------------------------------------------
-# web_extracted librarian prompt
-# ---------------------------------------------------------------------------
 
 
 def test_web_extracted_librarian_prompt():
@@ -856,9 +789,6 @@ def test_web_extracted_librarian_prompt():
     assert "entity naming" in prompt
 
 
-# ---------------------------------------------------------------------------
-# ToolTrace from web search
-# ---------------------------------------------------------------------------
 
 
 def test_tool_trace_from_web_search():
@@ -897,7 +827,6 @@ def test_tool_trace_from_web_search():
     )
     assert len(stored) == 1
 
-    # Check ToolTrace was inserted
     with db.get_db() as conn:
         row = conn.execute(
             "SELECT * FROM ToolTrace WHERE topic_id = ? AND tool_type = 'web_search'",
@@ -908,9 +837,6 @@ def test_tool_trace_from_web_search():
         assert dict(row)["result_count"] == 1
 
 
-# ---------------------------------------------------------------------------
-# Structured columns propagation: candidate → Fact
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -961,9 +887,6 @@ async def test_structured_columns_propagated():
     )
 
 
-# ---------------------------------------------------------------------------
-# FactCandidate structured columns in DB
-# ---------------------------------------------------------------------------
 
 
 def test_fact_candidate_structured_columns():
@@ -980,14 +903,8 @@ def test_fact_candidate_structured_columns():
         assert "attribution_json" in cols
 
 
-# ===========================================================================
-# Phase A.3 Tests: Extraction Quality — Prompt Upgrade + Safe Fetch + Merge
-# ===========================================================================
 
 
-# ---------------------------------------------------------------------------
-# Snippet merge on URL dedup
-# ---------------------------------------------------------------------------
 
 
 def test_url_dedup_merges_snippet():
@@ -1030,10 +947,8 @@ def test_url_dedup_merges_snippet():
         "analyst",
     )
 
-    # Same ID returned (URL dedup)
     assert id1 == id2
 
-    # Snippet should be merged
     with db.get_db() as conn:
         row = conn.execute(
             "SELECT snippet FROM WebEvidence WHERE id = ?", (id1,)
@@ -1088,13 +1003,9 @@ def test_url_dedup_no_duplicate_snippet():
         row = conn.execute(
             "SELECT snippet FROM WebEvidence WHERE id = ?", (id1,)
         ).fetchone()
-        # Should appear exactly once
         assert row[0].count(snippet) == 1
 
 
-# ---------------------------------------------------------------------------
-# v4 prompt quality rubric
-# ---------------------------------------------------------------------------
 
 
 def test_v4_prompt_blocks_metadata():
@@ -1135,9 +1046,6 @@ def test_v4_prompt_time_field_rules():
     assert "NONE only for truly timeless" in _FACT_EXTRACTION_PROMPT_TEMPLATE
 
 
-# ---------------------------------------------------------------------------
-# URL in extraction prompt
-# ---------------------------------------------------------------------------
 
 
 def test_extraction_prompt_includes_url():
@@ -1156,9 +1064,6 @@ def test_extraction_prompt_includes_url():
     assert "URL: https://reuters.com/article/2025/test" in prompt
 
 
-# ---------------------------------------------------------------------------
-# safe_fetch in extraction
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -1166,28 +1071,21 @@ async def test_safe_fetch_in_extraction():
     """Whitelist URL → fetched content appears in prompt."""
     from orbit_or.evidence_parser import _FACT_EXTRACTION_PROMPT_TEMPLATE
 
-    # The template should have the {extra_content_block} placeholder
     assert "extra_content_block" in _FACT_EXTRACTION_PROMPT_TEMPLATE
-    # And the {url} placeholder
     assert "{url}" in _FACT_EXTRACTION_PROMPT_TEMPLATE
 
 
-# ---------------------------------------------------------------------------
-# Layer 1: is_fetch_allowed — business policy (whitelist + sanitization)
-# ---------------------------------------------------------------------------
 
 
 def test_l1_whitelist_basic():
     """Whitelisted domains pass, non-whitelisted fail."""
     from orbit_or.safe_fetch import is_fetch_allowed
 
-    # Allowed
     assert is_fetch_allowed("https://reuters.com/article/123") is True
     assert is_fetch_allowed("https://arxiv.org/abs/2401.00001") is True
     assert is_fetch_allowed("https://www.nature.com/articles/s41586") is True
     assert is_fetch_allowed("http://www.bls.gov/data/") is True
 
-    # Not allowed
     assert is_fetch_allowed("https://randomsite.xyz/page") is False
     assert is_fetch_allowed("https://evil.com/reuters.com") is False
     assert is_fetch_allowed("https://google.com/search") is False
@@ -1208,7 +1106,6 @@ def test_l1_whitelist_with_port():
     assert is_fetch_allowed("http://arxiv.org:80/abs/1234") is True
     assert is_fetch_allowed("https://arxiv.org:443/abs/1234") is True
 
-    # Non-standard ports rejected
     assert is_fetch_allowed("https://arxiv.org:8443/abs/1234") is False
     assert is_fetch_allowed("http://reuters.com:8080/article") is False
 
@@ -1222,7 +1119,6 @@ def test_l1_control_characters_blocked():
     assert is_fetch_allowed("https://arxiv.org/abs\r/1234") is False
     assert is_fetch_allowed("https://arxiv.org/abs\x00/1234") is False
     assert is_fetch_allowed("https://arxiv.org\\@evil.com/") is False
-    # Other ASCII control characters (bell, vertical tab, etc.)
     assert is_fetch_allowed("https://arxiv.org/\x07abs") is False
     assert is_fetch_allowed("https://arxiv.org/\x0babs") is False
     assert is_fetch_allowed("https://arxiv.org/\x7fabs") is False
@@ -1254,7 +1150,6 @@ def test_l1_bad_scheme_blocked():
     assert is_fetch_allowed("") is False
     assert is_fetch_allowed("not-a-url") is False
 
-    # Malformed URLs that might trigger httpx.InvalidURL — should return False, not raise
     assert is_fetch_allowed("https://[invalid-ipv6/path") is False
     assert is_fetch_allowed("https://") is False
 
@@ -1271,16 +1166,12 @@ def test_l1_open_redirect_passes():
     assert is_fetch_allowed("https://arxiv.org/redirect?url=http://evil.com/") is True
 
 
-# ---------------------------------------------------------------------------
-# Layer 2 unit: safehttpx.is_public_ip — local ipaddress checks
-# ---------------------------------------------------------------------------
 
 
 def test_l2_is_public_ip():
     """safehttpx correctly identifies private vs public IPs."""
     import safehttpx
 
-    # Private / loopback / reserved → not public
     assert safehttpx.is_public_ip("127.0.0.1") is False
     assert safehttpx.is_public_ip("10.0.0.1") is False
     assert safehttpx.is_public_ip("192.168.1.1") is False
@@ -1288,14 +1179,10 @@ def test_l2_is_public_ip():
     assert safehttpx.is_public_ip("::1") is False
     assert safehttpx.is_public_ip("0.0.0.0") is False
 
-    # Public
     assert safehttpx.is_public_ip("8.8.8.8") is True
     assert safehttpx.is_public_ip("1.1.1.1") is True
 
 
-# ---------------------------------------------------------------------------
-# Layer 2: safe_fetch_content — mocked network, tests SSRF + redirect logic
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -1303,7 +1190,6 @@ async def test_l2_ssrf_private_ip_blocked():
     """safe_fetch_content blocks hostnames that resolve to private IPs."""
     from orbit_or.safe_fetch import safe_fetch_content
 
-    # async_validate_url raises ValueError for private IPs
     with patch(
         "orbit_or.safe_fetch.safehttpx.async_validate_url",
         side_effect=ValueError("private IP"),
@@ -1388,8 +1274,8 @@ async def test_l2_redirect_to_private_ip_blocked():
         nonlocal call_count
         call_count += 1
         if call_count == 1:
-            return "93.184.216.34"  # reuters.com → public
-        raise ValueError("private IP")  # nature.com → private (simulated rebind)
+            return "93.184.216.34"
+        raise ValueError("private IP")
 
     with patch(
         "orbit_or.safe_fetch.safehttpx.async_validate_url",
@@ -1511,9 +1397,6 @@ async def test_l2_relative_redirect_resolved():
     assert result["content"] == "Redirected content"
 
 
-# ---------------------------------------------------------------------------
-# Backfill
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio

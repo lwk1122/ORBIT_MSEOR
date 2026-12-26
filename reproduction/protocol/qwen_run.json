@@ -1,0 +1,17 @@
+{
+  "start_utc": "2026-12-22T04:21:04.541512+00:00",
+  "last_start_utc": "2026-12-22T04:46:27.816353+00:00",
+  "wall_seconds": 1525.975172,
+  "unique_study_calls": 581,
+  "excluded_tests": 1,
+  "context": [
+    8192
+  ],
+  "sha256": {
+    "scores.jsonl": "1df2ee479e1fa5f3744e96bf8f4d181113c2747de46b1724130e6c79f12d6e39",
+    "probe.jsonl": "0fa8cd3e13c5eba253adfdbdc24f687449356bd1ecb476a00aff26926ba3ef05",
+    "plan.json": "ed1bf5d4f31e12adcad72db30e730e06a1bad825e93461b7700f2f308b52e61f",
+    "collect_lmstudio.py": "a064beeaa59387fe082745097a0210a2368e26dc3e90c9377c3420874e893fca",
+    "qwen_cases.csv": "d333059ef3c8cae9bca6026f4d4fdc9e70f43ae97a30242de5cd0df1c8cb79f9"
+  }
+}

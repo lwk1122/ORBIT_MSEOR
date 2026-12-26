@@ -21,19 +21,18 @@ DEFAULTS: dict[str, str] = {
     "max_rounds": "7",
     "subtopic_candidate_count": "3",
     "decision_pass_ratio": "0.667",
-    "sandbox_packages": "[]",  # JSON list of extra pip packages
-    "hitl_plan_approval": "0",  # PAUSE① default OFF
-    "hitl_subtopic_review": "0",  # PAUSE② default OFF
-    "hitl_final_review": "0",  # PAUSE③ default OFF
-    "hitl_replan_pause": "0",  # Replan HITL default OFF
-    "max_replan_rounds": "1",  # Max replan cycles (0 = no replan, 1 = one replan)
-    "blog_language": "zh",  # zh | en
-    "domain_profile": "base",  # base | mse
-    "mse_workflow_mode": "modeling_fast",  # modeling_fast | modeling_reviewed
-    "mse_candidate_count": "3",  # pass@k modeling candidates for MiniMax tournament helpers
+    "sandbox_packages": "[]",
+    "hitl_plan_approval": "0",
+    "hitl_subtopic_review": "0",
+    "hitl_final_review": "0",
+    "hitl_replan_pause": "0",
+    "max_replan_rounds": "1",
+    "blog_language": "en",
+    "domain_profile": "base",
+    "mse_workflow_mode": "modeling_fast",
+    "mse_candidate_count": "3",
 }
 
-# Map llm_provider config values to broker profile constants
 _PROVIDER_PROFILE_MAP = {
     "minimax": "minimax",
 }
@@ -181,7 +180,6 @@ def get_all(topic_id: int) -> dict[str, str]:
 
 _VALID_CONFIG_KEYS = frozenset(DEFAULTS.keys())
 
-# Value validators per key type — returns (ok, sanitized_value)
 _BOOL_KEYS = {
     "hitl_plan_approval",
     "hitl_subtopic_review",
@@ -269,7 +267,6 @@ def set_bulk(topic_id: int, config: dict[str, str]) -> tuple[bool, str]:
 
     Returns (success, error_message).
     """
-    # Validate all keys and values before writing anything
     for key, value in config.items():
         value_str = str(value)
         ok, err = validate_config_value(key, value_str)

@@ -33,7 +33,6 @@ def _message_has_numerical_content(content: str) -> bool:
     return bool(_NUMERICAL_CONTENT_RE.search(content or ""))
 
 
-# Re-use constants from server module -- import lazily to avoid circular deps
 _INLINE_FACT_LIMIT = 1
 _CLAIM_LIMIT = 2
 
@@ -106,7 +105,6 @@ class FactDaemon:
                     self.current_round = max(
                         self.current_round, msg.get("round_number") or 0
                     )
-                    # G.4: Skip messages that already have a formal claim
                     if msg.get("has_formal_claim"):
                         last_processed_id = max(last_processed_id, msg["id"])
                         continue
@@ -125,9 +123,9 @@ class FactDaemon:
                 logger.warning("[daemon] Clerk loop error: %s", exc)
             try:
                 await asyncio.wait_for(self._shutdown.wait(), timeout=5.0)
-                break  # shutdown was set
+                break
             except asyncio.TimeoutError:
-                pass  # just a sleep substitute
+                pass
         self._clerk_done.set()
 
     async def _librarian_loop(self):
@@ -146,7 +144,6 @@ class FactDaemon:
                 if pending or pending_claims:
                     await self._review_batch(pending, pending_claims)
                 elif self._drain.is_set() and self._clerk_done.is_set():
-                    # Final sweep after clerk is done to catch any late candidates
                     pending = api.get_pending_fact_candidates(
                         self.topic_id, self.subtopic_id
                     )
@@ -188,7 +185,6 @@ class FactDaemon:
             try:
                 batch = api.get_unprocessed_web_evidence(self.topic_id, limit=5)
                 for row in batch:
-                    # Single unified pass: Ledger + FactCandidates
                     try:
                         await extract_all_from_evidence(
                             self.topic_id,
@@ -206,7 +202,6 @@ class FactDaemon:
                     try_promote_pending_entries(
                         self.topic_id, current_round=self.current_round
                     )
-                    # Backfill incomplete Ledger entries (missing unit/time)
                     try:
                         await backfill_incomplete_ledger_entries(
                             self.topic_id, self.current_round
@@ -222,7 +217,6 @@ class FactDaemon:
                 break
             except asyncio.TimeoutError:
                 pass
-        # Evidence sentinel: warn if no web evidence exists for this topic
         try:
             from . import db as _db
 
@@ -247,7 +241,6 @@ class FactDaemon:
         except asyncio.TimeoutError:
             logger.warning("[daemon] Drain timed out after %.0fs", timeout)
         self._shutdown.set()
-        # Wait for tasks to finish
         tasks = [
             t
             for t in (self._clerk_task, self._librarian_task, self._evidence_task)
@@ -286,7 +279,6 @@ class FactDaemon:
         content = msg.get("content", "")
         round_number = msg.get("round_number") or 0
 
-        # Fetch entity/attribute lists once — used for both prompt and parsing
         entities = _ledger.get_entity_numbered_list(self.topic_id, round_number)
         attributes = _ledger.get_attribute_numbered_list(self.topic_id)
 
@@ -329,7 +321,6 @@ class FactDaemon:
 
         for entry in parsed:
             if entry.get("type") == "qualitative":
-                # Feed qualitative entries into the existing fact pipeline
                 logger.info(
                     "[daemon] Clerk qualitative fact: %s", entry.get("text", "")[:80]
                 )
@@ -379,7 +370,6 @@ class FactDaemon:
         sender = msg.get("sender", "")
         content = msg.get("content", "")
 
-        # Synthesized conclusions path: skynet/writer summaries get Clerk extraction
         if sender in {SKYNET, "writer"} and msg.get("msg_type") == "summary":
             return
         if not content or sender in {SKYNET, "writer", "librarian", "fact_proposer"}:
@@ -387,9 +377,7 @@ class FactDaemon:
         if sender == SPECTATOR:
             return
 
-        # Agent claims go to Fact/Claim tables, not Ledger (entry-type gate also enforces this)
 
-        # Import server functions lazily to avoid circular imports
         from .server import (
             _normalize_clerk_claim_candidates_contract,
             _claim_candidates_output_is_usable,
@@ -399,7 +387,6 @@ class FactDaemon:
             FACT_CITATION_PROTOCOL,
         )
 
-        # Claim candidates from cited facts
         cited_fact_ids = sorted(set(_extract_fact_ids_from_text(content)))
         if cited_fact_ids:
             support_facts = api.get_facts_by_ids(self.topic_id, cited_fact_ids)
@@ -474,7 +461,6 @@ class FactDaemon:
                     candidate["candidate_text"],
                     exclude_ids=recent_message_ids,
                 )
-                # Create a minimal state-like dict for the prompt builder
                 fake_state = {
                     "round_number": 0,
                     "phase": "analysis",
@@ -656,7 +642,6 @@ class FactDaemon:
                     exc,
                 )
 
-        # Phase C: JTMS sweep after librarian batch
         try:
             from .jtms import jtms_sweep
 
@@ -680,9 +665,6 @@ def _librarian_response_is_usable(text: str) -> bool:
     return usable_text_output(text) and bool(_extract_json(text))
 
 
-# ---------------------------------------------------------------------------
-# Module-level daemon registry
-# ---------------------------------------------------------------------------
 
 _active_daemons: dict[tuple[int, int], FactDaemon] = {}
 
@@ -698,7 +680,6 @@ async def start_daemon(topic_id: int, subtopic_id: int) -> FactDaemon:
     if key in _active_daemons:
         await _active_daemons[key].stop()
     daemon = FactDaemon(topic_id, subtopic_id)
-    # Initialize round from most recent message
     daemon.current_round = api.get_max_round_number(topic_id, subtopic_id)
     _active_daemons[key] = daemon
     await daemon.start()

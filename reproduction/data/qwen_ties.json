@@ -1,0 +1,41 @@
+{
+  "n": 581,
+  "k": 345,
+  "direct_errors": 82,
+  "random_expected_risk_pct": 14.113597246127366,
+  "s_errors": 17,
+  "s_risk_pct": 4.927536231884058,
+  "valid": 581,
+  "call_failures": 0,
+  "parse_failures": 0,
+  "failures_selected": 0,
+  "tied_valid_cases": 577,
+  "cutoff": 56,
+  "at_cutoff": 29,
+  "included_at_cutoff": 3,
+  "errors_at_cutoff": 2,
+  "overlap_s": 202,
+  "overlap_errors": 6,
+  "confidence": {
+    "errors": 40,
+    "risk_pct": 11.594202898550725,
+    "minus_s_pp": 6.666666666666667
+  },
+  "cutoff_tie_sensitivity": {
+    "uniform": {
+      "errors": 40.206896551724135,
+      "risk_pct": 11.654172913543228,
+      "minus_s_pp": 6.726636681659169
+    },
+    "minimum": {
+      "errors": 40,
+      "risk_pct": 11.594202898550725,
+      "minus_s_pp": 6.666666666666667
+    },
+    "maximum": {
+      "errors": 42,
+      "risk_pct": 12.173913043478262,
+      "minus_s_pp": 7.246376811594203
+    }
+  }
+}

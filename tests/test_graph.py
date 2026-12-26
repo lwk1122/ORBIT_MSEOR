@@ -32,10 +32,8 @@ def test_dispatcher_node():
     ]
 
 def test_route_from_dispatcher():
-    # If there's an actor, route to them
     assert route_from_dispatcher({"current_actor": "dreamer", "pending_turns": []}) == "dreamer"
 
-    # If no actor and no queued turns, end of round
     assert route_from_dispatcher({"current_actor": "", "pending_turns": []}) == "end_of_round"
 
 

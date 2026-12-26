@@ -1,0 +1,189 @@
+{
+  "form_sha256": [
+    "5dfa939d764e928238b08ba44697a1f9c75ba86a96ebae59b89337b3634f1047",
+    "329c76f9252167f40480bcf12eeffea6aea48dca7ef8462fc5bb6cb722283b63"
+  ],
+  "source": "Two masked Codex AI sessions of the same model family. No human ratings.",
+  "n": 43,
+  "overall_by_score_012": [
+    [
+      11,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      32
+    ]
+  ],
+  "exact": 43,
+  "kappa_linear": 1.0,
+  "either_zero": 11,
+  "both_zero": 11,
+  "n_total": 48,
+  "missing_overall": [
+    3,
+    5
+  ],
+  "incomplete_pairs": 5,
+  "dimensions_counts_ascending": {
+    "objective": [
+      [
+        1,
+        1,
+        46
+      ],
+      [
+        1,
+        0,
+        46
+      ]
+    ],
+    "variables_domains": [
+      [
+        7,
+        0,
+        39
+      ],
+      [
+        7,
+        0,
+        39
+      ]
+    ],
+    "constraints": [
+      [
+        7,
+        0,
+        39
+      ],
+      [
+        7,
+        0,
+        37
+      ]
+    ],
+    "coefficients_units": [
+      [
+        2,
+        0,
+        45
+      ],
+      [
+        1,
+        0,
+        45
+      ]
+    ],
+    "overall": [
+      [
+        11,
+        0,
+        34
+      ],
+      [
+        11,
+        0,
+        32
+      ]
+    ],
+    "solver_consistency": [
+      [
+        0,
+        48
+      ],
+      [
+        0,
+        48
+      ]
+    ]
+  },
+  "match_either": {
+    "flagged": 11,
+    "n": 43,
+    "rate": 0.2558139534883721,
+    "wilson_95": [
+      0.14929517123808242,
+      0.40238403498846664
+    ]
+  },
+  "match_either_bounds": {
+    "n": 46,
+    "minimum": 11,
+    "maximum": 14
+  },
+  "match_both": {
+    "flagged": 11,
+    "n": 43,
+    "rate": 0.2558139534883721,
+    "wilson_95": [
+      0.14929517123808242,
+      0.40238403498846664
+    ]
+  },
+  "match_both_bounds": {
+    "n": 46,
+    "minimum": 11,
+    "maximum": 14
+  },
+  "mismatch_either": {
+    "flagged": 0,
+    "n": 0
+  },
+  "mismatch_either_bounds": {
+    "n": 2,
+    "minimum": 0,
+    "maximum": 2
+  },
+  "mismatch_both": {
+    "flagged": 0,
+    "n": 0
+  },
+  "mismatch_both_bounds": {
+    "n": 2,
+    "minimum": 0,
+    "maximum": 0
+  },
+  "by_split": {
+    "IndustryOR:test": {
+      "n": 12,
+      "paired": 11,
+      "matches": 12,
+      "either": 4,
+      "both": 4,
+      "paired_matches": 11
+    },
+    "MAMO:complex_lp": {
+      "n": 12,
+      "paired": 10,
+      "matches": 10,
+      "either": 1,
+      "both": 1,
+      "paired_matches": 10
+    },
+    "MAMO:easy_lp": {
+      "n": 12,
+      "paired": 10,
+      "matches": 12,
+      "either": 4,
+      "both": 4,
+      "paired_matches": 10
+    },
+    "NL4OPT:test": {
+      "n": 12,
+      "paired": 12,
+      "matches": 12,
+      "either": 2,
+      "both": 2,
+      "paired_matches": 12
+    }
+  },
+  "matches": 46,
+  "paired_matches": 43
+}

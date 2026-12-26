@@ -122,8 +122,6 @@ def build_requirement_ledger(source_text: str) -> list[dict[str, Any]]:
                     re.IGNORECASE,
                 )
             )
-            # Only a short, single-comparator statement is safe enough to be
-            # a blocking contract. Compound prose remains visible as a warning.
             confidence = (
                 0.96
                 if explicit_sense

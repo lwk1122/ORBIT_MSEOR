@@ -33,7 +33,7 @@ def get_db_path() -> str:
     return os.path.join(base_dir, "orbit.db")
 
 
-_sqlite_vec_available = True  # set to False if extension fails to load
+_sqlite_vec_available = True
 
 
 @contextlib.contextmanager
@@ -41,7 +41,6 @@ def get_db():
     global _sqlite_vec_available
     conn = sqlite3.connect(get_db_path(), timeout=10.0)
 
-    # Load sqlite-vec
     if _sqlite_vec_available:
         try:
             conn.enable_load_extension(True)
@@ -398,28 +397,24 @@ def _migrate_knowledge_edge_check(conn: sqlite3.Connection) -> None:
     SQLite can't ALTER CHECK constraints, so we rebuild the table.
     Only runs if the new relations aren't already allowed.
     """
-    # Check if CHECK constraint already allows 'refutes' by inspecting schema DDL
     schema_row = conn.execute(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='KnowledgeEdge'"
     ).fetchone()
     if schema_row and "'refutes'" in (schema_row[0] or ""):
-        return  # Already migrated
+        return
     if not schema_row:
-        return  # Table doesn't exist yet (will be created by init_db)
+        return
 
-    # Fallback: try a SAVEPOINT-protected probe insert (no orphan risk)
     try:
         conn.execute("SAVEPOINT ke_probe")
         conn.execute(
             """INSERT INTO KnowledgeEdge (topic_id, source_id, source_type, target_id, target_type, relation)
             VALUES (0, 0, 'fact', 0, 'fact', 'refutes')"""
         )
-        # Probe succeeded — CHECK allows 'refutes'. Rollback the probe row.
         conn.execute("ROLLBACK TO ke_probe")
         conn.execute("RELEASE ke_probe")
         return
     except sqlite3.IntegrityError:
-        # CHECK blocks 'refutes' — need migration. Release the savepoint.
         try:
             conn.execute("ROLLBACK TO ke_probe")
             conn.execute("RELEASE ke_probe")
@@ -430,7 +425,6 @@ def _migrate_knowledge_edge_check(conn: sqlite3.Connection) -> None:
         "[db] Migrating KnowledgeEdge table to add refutes/qualifies to CHECK constraint..."
     )
 
-    # Must use autocommit for PRAGMA to work in Python sqlite3
     old_isolation = conn.isolation_level
     conn.isolation_level = None
     try:
@@ -504,12 +498,12 @@ def _migrate_vec_tables_if_dim_mismatch(conn: sqlite3.Connection) -> None:
         try:
             row = conn.execute(f"SELECT embedding FROM {table} LIMIT 1").fetchone()
         except sqlite3.OperationalError:
-            continue  # table doesn't exist yet
+            continue
         if row is None:
-            continue  # table is empty, nothing to migrate
+            continue
         blob = row[0]
         if isinstance(blob, bytes):
-            existing_dim = len(blob) // 4  # f32 = 4 bytes each
+            existing_dim = len(blob) // 4
             if existing_dim != EMBEDDING_DIM:
                 logger.info(
                     "[init_db] %s dim mismatch: %d vs %d, rebuilding",
@@ -1468,7 +1462,6 @@ def init_db():
             "candidate_type",
             "TEXT NOT NULL DEFAULT 'sourced_claim'",
         )
-        # Phase D: FactCandidate source_kind
         _ensure_column(conn, "FactCandidate", "source_kind", "TEXT")
         _ensure_column(conn, "FactCandidate", "source_refs_json", "TEXT")
         _ensure_column(conn, "FactCandidate", "source_excerpt", "TEXT")
@@ -1492,21 +1485,17 @@ def init_db():
         )
         _ensure_column(conn, "Ledger", "valid_from", "TEXT")
         _ensure_column(conn, "Ledger", "valid_to", "TEXT")
-        # Phase A: Structured Fact columns (Wikidata-style)
         _ensure_column(conn, "Fact", "subject", "TEXT")
         _ensure_column(conn, "Fact", "predicate", "TEXT")
         _ensure_column(conn, "Fact", "object_json", "TEXT")
         _ensure_column(conn, "Fact", "qualifiers_json", "TEXT")
         _ensure_column(conn, "Fact", "attribution_json", "TEXT")
-        # Phase A.2: FactCandidate structured columns
         _ensure_column(conn, "FactCandidate", "subject", "TEXT")
         _ensure_column(conn, "FactCandidate", "predicate", "TEXT")
         _ensure_column(conn, "FactCandidate", "object_json", "TEXT")
         _ensure_column(conn, "FactCandidate", "qualifiers_json", "TEXT")
         _ensure_column(conn, "FactCandidate", "attribution_json", "TEXT")
-        # Phase A.2: WebEvidence snippet dedup
         _ensure_column(conn, "WebEvidence", "snippet_hash", "TEXT")
-        # Phase A.2: URL dedup index
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_web_evidence_topic_url "
             "ON WebEvidence(origin_topic_id, url)"
@@ -1515,20 +1504,17 @@ def init_db():
             "CREATE INDEX IF NOT EXISTS idx_web_evidence_topic_snippet_hash "
             "ON WebEvidence(origin_topic_id, snippet_hash)"
         )
-        # Phase A: Structured Claim columns
         _ensure_column(conn, "Claim", "subject", "TEXT")
         _ensure_column(conn, "Claim", "predicate", "TEXT")
         _ensure_column(conn, "Claim", "object_json", "TEXT")
         _ensure_column(conn, "Claim", "qualifiers_json", "TEXT")
         _ensure_column(conn, "Claim", "polarity", "TEXT")
-        # Phase C: Knowledge lifecycle columns
         _ensure_column(conn, "Fact", "superseded_by", "INTEGER")
         _ensure_column(conn, "Fact", "contested_since_round", "INTEGER")
         _ensure_column(conn, "Claim", "contested_since_round", "INTEGER")
         _ensure_column(conn, "Ledger", "contested_since_round", "INTEGER")
         _ensure_column(conn, "Ledger", "review_status", "TEXT")
         _ensure_column(conn, "Ledger", "superseded_by", "INTEGER")
-        # Phase E: WebQueryCache for semantic web query dedup
         conn.execute(
             """CREATE TABLE IF NOT EXISTS WebQueryCache (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1547,7 +1533,6 @@ def init_db():
             )
         except Exception as exc:
             logger.debug("vec_web_queries creation skipped: %s", exc)
-        # Phase F.1: TopicConfig table
         conn.execute(
             """CREATE TABLE IF NOT EXISTS TopicConfig (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1559,7 +1544,6 @@ def init_db():
                 FOREIGN KEY(topic_id) REFERENCES Topic(id)
             )"""
         )
-        # Phase F.2: HITL columns and UserInjection table
         _ensure_column(conn, "Topic", "paused_at_stage", "TEXT")
         conn.execute(
             """CREATE TABLE IF NOT EXISTS UserInjection (
@@ -1573,12 +1557,9 @@ def init_db():
                 FOREIGN KEY(topic_id) REFERENCES Topic(id)
             )"""
         )
-        # Phase F.3: Report storage
         _ensure_column(conn, "Topic", "report_json", "TEXT")
-        # Phase F.5: Queue columns
         _ensure_column(conn, "Topic", "queue_position", "INTEGER")
         _ensure_column(conn, "Topic", "queued_at", "DATETIME")
-        # Phase G: Ledger rich schema — statistical quantity columns
         _ensure_column(conn, "Ledger", "value_mean", "REAL")
         _ensure_column(conn, "Ledger", "value_std", "REAL")
         _ensure_column(conn, "Ledger", "value_ci_lower", "REAL")
@@ -1608,7 +1589,6 @@ def init_db():
         _ensure_column(conn, "ModelingExperience", "component_type", "TEXT")
         _ensure_column(conn, "ModelingExperience", "failure_signature", "TEXT")
         _ensure_column(conn, "ModelingExperience", "solver_diagnostic", "TEXT")
-        # VIKI: Autonomous repair tracking
         conn.execute(
             """CREATE TABLE IF NOT EXISTS VikiTracker (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1625,7 +1605,6 @@ def init_db():
             )"""
         )
         _ensure_column(conn, "VikiTracker", "topic_id", "INTEGER")
-        # G.4: Claim V2 — structured claims with scope, falsification, reasoning
         _ensure_column(conn, "Claim", "claim_type", "TEXT")
         _ensure_column(conn, "Claim", "scope_tags", "TEXT")
         _ensure_column(conn, "Claim", "scope_context", "TEXT")
@@ -1647,9 +1626,7 @@ def init_db():
         _ensure_column(
             conn, "Message", "has_formal_claim", "INTEGER NOT NULL DEFAULT 0"
         )
-        # G.4: KnowledgeEdge migration — add refutes + qualifies to CHECK
         _migrate_knowledge_edge_check(conn)
-        # Phase B.1: Migrate vec tables from 384-dim to 768-dim if needed
         if _sqlite_vec_available:
             _migrate_vec_tables_if_dim_mismatch(conn)
         _backfill_fts(conn)
@@ -1659,12 +1636,10 @@ def init_db():
 
 def _backfill_knowledge_edges(conn):
     """Backfill KnowledgeEdge from existing JSON arrays and LedgerEdge. Idempotent."""
-    # Skip if already backfilled (any edges exist)
     count = conn.execute("SELECT COUNT(*) FROM KnowledgeEdge").fetchone()[0]
     if count > 0:
         return
 
-    # 1. Claim.support_fact_ids_json -> supports edges (fact->claim)
     claims = conn.execute(
         "SELECT id, topic_id, support_fact_ids_json FROM Claim WHERE support_fact_ids_json IS NOT NULL"
     ).fetchall()
@@ -1685,7 +1660,6 @@ def _backfill_knowledge_edges(conn):
                 (claim["topic_id"], fid, claim["id"]),
             )
 
-    # 2. Fact.source_refs_json -> derived_from edges (web_evidence->fact)
     facts = conn.execute(
         "SELECT id, topic_id, source_refs_json FROM Fact WHERE source_refs_json IS NOT NULL"
     ).fetchall()
@@ -1704,7 +1678,6 @@ def _backfill_knowledge_edges(conn):
                     (fact["topic_id"], int(m.group(1)), fact["id"]),
                 )
 
-    # 3. Ledger.source_ref -> derived_from edges (web_evidence/code_evidence->ledger)
     ledgers = conn.execute(
         "SELECT id, topic_id, source_ref FROM Ledger WHERE source_ref IS NOT NULL"
     ).fetchall()
@@ -1718,7 +1691,6 @@ def _backfill_knowledge_edges(conn):
                 (led["topic_id"], int(m.group(1)), led["id"]),
             )
 
-    # 4. LedgerEdge -> KnowledgeEdge (filter to valid KnowledgeEdge relations)
     _valid_ke_relations = {
         "supports",
         "conflicts_with",
@@ -2058,7 +2030,6 @@ def create_claim_candidate(
     summary: Optional[str] = None,
     support_fact_ids_json: Optional[str] = None,
     rationale_short: Optional[str] = None,
-    # G.4: Structured claim fields
     claim_type: Optional[str] = None,
     scope_tags: Optional[str] = None,
     scope_context: Optional[str] = None,
@@ -2326,7 +2297,6 @@ def merge_fact_source_ref(fact_id: int, new_refs: list[str]) -> None:
     import json as _json
 
     with get_db() as conn:
-        # get_db() context manager already handles transaction
         row = conn.execute(
             "SELECT source_refs_json FROM Fact WHERE id = ?", (fact_id,)
         ).fetchone()
@@ -2337,7 +2307,7 @@ def merge_fact_source_ref(fact_id: int, new_refs: list[str]) -> None:
             existing = [x for x in _json.loads(existing_raw) if isinstance(x, str)]
         except (ValueError, TypeError):
             existing = []
-        merged = list(dict.fromkeys(existing + new_refs))  # preserve order, dedup
+        merged = list(dict.fromkeys(existing + new_refs))
         conn.execute(
             "UPDATE Fact SET source_refs_json = ? WHERE id = ?",
             (_json.dumps(merged, ensure_ascii=True), fact_id),
@@ -2349,7 +2319,6 @@ def merge_claim_support_facts(claim_id: int, new_fact_ids: list[int]) -> None:
     import json as _json
 
     with get_db() as conn:
-        # get_db() context manager already handles transaction
         row = conn.execute(
             "SELECT support_fact_ids_json FROM Claim WHERE id = ?", (claim_id,)
         ).fetchone()
@@ -3599,7 +3568,6 @@ def insert_claim(
     claim_score: Optional[float] = None,
     status: str = "active",
     candidate_id: Optional[int] = None,
-    # G.4: Structured claim fields
     claim_type: Optional[str] = None,
     scope_tags: Optional[str] = None,
     scope_context: Optional[str] = None,
@@ -3666,7 +3634,6 @@ def insert_claim_and_supersede(
     claim_score: Optional[float] = None,
     status: str = "active",
     candidate_id: Optional[int] = None,
-    # G.4: Structured claim fields
     claim_type: Optional[str] = None,
     scope_tags: Optional[str] = None,
     scope_context: Optional[str] = None,
@@ -3773,8 +3740,6 @@ def insert_web_evidence(
         logger.info("[WE-4] Blocked low-value domain: %s", source_domain)
         return None
     with get_db() as conn:
-        # URL dedup: return existing ID if same URL already stored for topic
-        # Merge snippets if the new one is different from the existing one
         if url:
             existing = conn.execute(
                 "SELECT id, snippet FROM WebEvidence WHERE origin_topic_id = ? AND url = ? LIMIT 1",
@@ -3795,7 +3760,6 @@ def insert_web_evidence(
                     )
                 return existing_id
 
-        # Snippet dedup: same content from different URL
         sh = _snippet_hash(snippet)
         if sh:
             existing_by_snippet = _find_web_evidence_by_snippet_hash(
@@ -3877,7 +3841,6 @@ def clone_web_evidence_to_topic(
             summary = row.get("summary")
             source_domain = row.get("source_domain") or ""
 
-            # URL dedup
             if url:
                 existing = conn.execute(
                     "SELECT id, snippet FROM WebEvidence WHERE origin_topic_id = ? AND url = ? LIMIT 1",
@@ -3896,7 +3859,6 @@ def clone_web_evidence_to_topic(
                     id_map[old_id] = existing_id
                     continue
 
-            # Snippet hash dedup
             sh = _snippet_hash(snippet)
             if sh:
                 existing_by_snippet = _find_web_evidence_by_snippet_hash(
@@ -3906,7 +3868,6 @@ def clone_web_evidence_to_topic(
                     id_map[old_id] = existing_by_snippet
                     continue
 
-            # Insert clone with preserved fetched_at
             fetched_at = row.get("fetched_at")
             cursor = conn.execute(
                 """
@@ -4209,7 +4170,6 @@ def insert_message_with_embedding(
             ),
         )
         msg_id = cursor.lastrowid
-        # For FTS, we combine content and summary
         fts_content = content
         if summary:
             fts_content = f"{summary}\n\n{content}"
@@ -4724,7 +4684,6 @@ def get_api_evidence_by_id(evidence_id: int) -> Optional[Dict[str, Any]]:
 
 
 def supersede_facts(fact_ids: List[int]) -> None:
-    # TODO: Need a more stable, graph-based way to handle fact invalidation and cascading claim invalidation
     if not fact_ids:
         return
     with get_db() as conn:
@@ -4752,9 +4711,6 @@ def update_topic_conclusion(topic_id: int, conclusion: str) -> None:
         )
 
 
-# ---------------------------------------------------------------------------
-# Ledger CRUD
-# ---------------------------------------------------------------------------
 
 
 def create_ledger_entity(
@@ -4952,7 +4908,6 @@ def create_entity_with_aliases_batch(
             (topic_id, canonical_name),
         ).fetchone()
         entity_id = row["id"]
-        # Canonical name always confirmed
         conn.execute(
             "INSERT OR IGNORE INTO LedgerEntityAlias (entity_id, alias_text, confirmed, match_count) VALUES (?, ?, 1, 1)",
             (entity_id, canonical_name.lower()),
@@ -5105,7 +5060,6 @@ def upsert_ledger_entry(
     status: str = "accepted",
     valid_from: Optional[str] = None,
     valid_to: Optional[str] = None,
-    # Phase G: rich statistical columns
     value_mean: Optional[float] = None,
     value_std: Optional[float] = None,
     value_ci_lower: Optional[float] = None,
@@ -5119,7 +5073,6 @@ def upsert_ledger_entry(
     config_json: Optional[str] = None,
     conn=None,
 ) -> tuple[int, bool]:
-    # was_inserted is best-effort; concurrent writes may make it inaccurate (cosmetic only)
     def _run(c):
         existing = c.execute(
             """SELECT id FROM Ledger
@@ -5405,7 +5358,6 @@ def get_contested_ledger_pairs(topic_id: int) -> List[Dict[str, Any]]:
             (topic_id,),
         ).fetchall()
 
-    # Group by (entity_id, attribute_id)
     grouped: dict[tuple[int, int], list[Dict[str, Any]]] = {}
     for r in rows:
         key = (r["entity_id"], r["attribute_id"])
@@ -5436,14 +5388,12 @@ def get_contested_ledger_pairs(topic_id: int) -> List[Dict[str, Any]]:
     for (eid, aid), entries in grouped.items():
         if len(entries) < 2:
             continue
-        # Find pairs with overlapping time and distinct values
         contested_ids: set[int] = set()
         for i in range(len(entries)):
             for j in range(i + 1, len(entries)):
                 ei, ej = entries[i], entries[j]
                 int_i = _get_interval(ei)
                 int_j = _get_interval(ej)
-                # Skip if both have empty/no timeframe (legacy behavior)
                 if (
                     int_i == (None, None)
                     and int_j == (None, None)
@@ -5478,9 +5428,6 @@ def ledger_entry_exists(entry_id: int) -> bool:
         return row is not None
 
 
-# ---------------------------------------------------------------------------
-# LedgerEdge CRUD
-# ---------------------------------------------------------------------------
 
 
 _SYMMETRIC_EDGE_TYPES = frozenset({"conflicts_with", "supports"})
@@ -5502,7 +5449,6 @@ def create_ledger_edge(
     """
     if from_entry_id == to_entry_id:
         raise ValueError("Self-edges are not allowed")
-    # Canonical ordering for symmetric edge types
     if edge_type in _SYMMETRIC_EDGE_TYPES and from_entry_id > to_entry_id:
         from_entry_id, to_entry_id = to_entry_id, from_entry_id
 
@@ -5576,7 +5522,7 @@ def bulk_create_ledger_edges(
                 if cursor.rowcount > 0:
                     new_count += 1
             except sqlite3.IntegrityError:
-                pass  # duplicate or FK violation
+                pass
     return new_count
 
 
@@ -5590,9 +5536,6 @@ def delete_ledger_edge(edge_id: int, topic_id: int) -> bool:
         return cursor.rowcount > 0
 
 
-# ---------------------------------------------------------------------------
-# KnowledgeEdge CRUD
-# ---------------------------------------------------------------------------
 
 
 def insert_knowledge_edge(
@@ -5755,9 +5698,6 @@ def get_dismissed_knowledge(topic_id: int) -> list[dict]:
     return results
 
 
-# ---------------------------------------------------------------------------
-# WebQueryCache (WE-1: semantic query dedup)
-# ---------------------------------------------------------------------------
 
 
 def insert_web_query_cache(
@@ -5805,7 +5745,6 @@ def search_web_queries_semantic(
         if not vec_rows:
             return []
 
-        # Collect valid query_ids in batch (avoid N+1)
         valid_query_ids = [vr["query_id"] for vr in vec_rows if vr["distance"] <= 1.0]
         if not valid_query_ids:
             return []
@@ -5820,7 +5759,6 @@ def search_web_queries_semantic(
             (*valid_query_ids, topic_id, max_age_days),
         ).fetchall()
 
-        # Collect all web evidence IDs from all matching cache rows
         all_web_ids: list[int] = []
         for cr in cache_rows:
             try:
@@ -5836,7 +5774,6 @@ def search_web_queries_semantic(
         if not all_web_ids:
             return []
 
-        # Dedup and batch-fetch web evidence
         unique_ids = list(dict.fromkeys(all_web_ids))
         ph2 = ",".join("?" * len(unique_ids))
         web_rows = conn.execute(
@@ -5846,9 +5783,6 @@ def search_web_queries_semantic(
         return [dict(wr) for wr in web_rows]
 
 
-# ---------------------------------------------------------------------------
-# Phase F.1: TopicConfig CRUD
-# ---------------------------------------------------------------------------
 
 
 def set_topic_config(topic_id: int, key: str, value: str) -> None:
@@ -5877,9 +5811,6 @@ def get_all_topic_config(topic_id: int) -> Dict[str, str]:
         return {row["config_key"]: row["config_value"] for row in rows}
 
 
-# ---------------------------------------------------------------------------
-# Phase F.2: UserInjection CRUD
-# ---------------------------------------------------------------------------
 
 
 def insert_user_injection(
@@ -5913,9 +5844,6 @@ def mark_injection_processed(injection_id: int) -> None:
         )
 
 
-# ---------------------------------------------------------------------------
-# Phase F.5: Topic queue helpers
-# ---------------------------------------------------------------------------
 
 
 def get_next_queued_topic() -> Optional[Dict]:
@@ -5972,9 +5900,6 @@ def reorder_queue(topic_ids: list[int]) -> None:
             )
 
 
-# ---------------------------------------------------------------------------
-# VIKI: Autonomous repair tracker
-# ---------------------------------------------------------------------------
 
 
 def upsert_viki_issue(

@@ -9,9 +9,6 @@ from orbit_or.rag import _format_source_for_display
 from orbit_or.server import _unwrap_brackets
 
 
-# ---------------------------------------------------------------------------
-# normalize_source_ref
-# ---------------------------------------------------------------------------
 
 
 class TestNormalizeSourceRef:
@@ -65,9 +62,6 @@ class TestNormalizeSourceRef:
         assert normalize_source_ref("[W10] confirms [F3]") == "W10 F3"
 
 
-# ---------------------------------------------------------------------------
-# _unwrap_brackets fix
-# ---------------------------------------------------------------------------
 
 
 class TestUnwrapBrackets:
@@ -91,9 +85,6 @@ class TestUnwrapBrackets:
         assert _unwrap_brackets("[47-65%]") == "47-65%"
 
 
-# ---------------------------------------------------------------------------
-# Empty value rejection in normalize_and_upsert
-# ---------------------------------------------------------------------------
 
 
 class TestEmptyValueRejection:
@@ -122,9 +113,6 @@ class TestEmptyValueRejection:
         assert status == "skipped"
 
 
-# ---------------------------------------------------------------------------
-# Value-based dedup (integration test with real DB)
-# ---------------------------------------------------------------------------
 
 
 class TestValueBasedDedup:
@@ -140,7 +128,6 @@ class TestValueBasedDedup:
         """Create a test topic, entity, and attribute. Return (entity_id, attribute_id)."""
         from orbit_or import db, ledger as _ledger
 
-        # Ensure a Topic row exists for FK
         with db.get_db() as conn:
             conn.execute(
                 "INSERT OR IGNORE INTO Topic (id, summary, detail, status) VALUES (?, ?, ?, ?)",
@@ -158,15 +145,12 @@ class TestValueBasedDedup:
         """Inserting same numeric value twice should merge, not create duplicate."""
         from orbit_or import db
 
-        # Use a unique topic_id to isolate test
         topic_id = 99990
-        # Pre-cleanup in case of leftover data from a prior failed run
         with db.get_db() as conn:
             conn.execute("DELETE FROM LedgerEdge WHERE topic_id = ?", (topic_id,))
             conn.execute("DELETE FROM Ledger WHERE topic_id = ?", (topic_id,))
         eid, aid = self._seed_entity_and_attribute(topic_id)
 
-        # First insert
         lid1, status1 = normalize_and_upsert(
             topic_id=topic_id,
             entity_id=eid,
@@ -180,7 +164,6 @@ class TestValueBasedDedup:
         assert status1 == "inserted"
         assert lid1 is not None
 
-        # Second insert with same value, different source
         lid2, status2 = normalize_and_upsert(
             topic_id=topic_id,
             entity_id=eid,
@@ -194,7 +177,6 @@ class TestValueBasedDedup:
         assert status2 == "deduplicated"
         assert lid2 == lid1
 
-        # Verify source_ref was merged
         with db.get_db() as conn:
             row = conn.execute(
                 "SELECT source_ref FROM Ledger WHERE id = ?", (lid1,)
@@ -202,7 +184,6 @@ class TestValueBasedDedup:
         assert "M415" in row["source_ref"]
         assert "L9" in row["source_ref"]
 
-        # Cleanup
         with db.get_db() as conn:
             conn.execute("DELETE FROM Ledger WHERE topic_id = ?", (topic_id,))
             conn.execute(
@@ -222,7 +203,6 @@ class TestValueBasedDedup:
         from orbit_or import db
 
         topic_id = 99991
-        # Pre-cleanup in case of leftover data from a prior failed run
         with db.get_db() as conn:
             conn.execute("DELETE FROM LedgerEdge WHERE topic_id = ?", (topic_id,))
             conn.execute("DELETE FROM Ledger WHERE topic_id = ?", (topic_id,))
@@ -250,11 +230,9 @@ class TestValueBasedDedup:
             source_ref="[M418]",
             domain_score=0.8,
         )
-        # Same entity/attr/time, same domain_score, different values → conflict
         assert status2 == "conflict"
         assert lid2 != lid1
 
-        # Cleanup
         with db.get_db() as conn:
             conn.execute("DELETE FROM LedgerEdge WHERE topic_id = ?", (topic_id,))
             conn.execute("DELETE FROM Ledger WHERE topic_id = ?", (topic_id,))
@@ -271,9 +249,6 @@ class TestValueBasedDedup:
             conn.execute("DELETE FROM Topic WHERE id = ?", (topic_id,))
 
 
-# ---------------------------------------------------------------------------
-# Double-unit rendering fix
-# ---------------------------------------------------------------------------
 
 
 class TestDoubleUnitRendering:
@@ -319,9 +294,6 @@ class TestDoubleUnitRendering:
         assert "1.5 trillion USD" in result
 
 
-# ---------------------------------------------------------------------------
-# _unwrap_brackets improved (nested bracket edge case)
-# ---------------------------------------------------------------------------
 
 
 class TestUnwrapBracketsImproved:
@@ -342,9 +314,6 @@ class TestUnwrapBracketsImproved:
         assert _unwrap_brackets("[]") == ""
 
 
-# ---------------------------------------------------------------------------
-# _format_source_for_display
-# ---------------------------------------------------------------------------
 
 
 class TestFormatSourceForDisplay:
@@ -390,9 +359,6 @@ class TestFormatSourceForDisplay:
         assert _format_source_for_display("W11 L5") == "[W11] [L5]"
 
 
-# ---------------------------------------------------------------------------
-# Contested detection (hybrid fingerprint)
-# ---------------------------------------------------------------------------
 
 
 class TestContestedDetection:
@@ -554,7 +520,6 @@ class TestContestedDetection:
         topic_id = 99982
         eid, aid = self._seed(topic_id)
         try:
-            # Direct insert to bypass empty-value rejection
             with db.get_db() as conn:
                 conn.execute(
                     """INSERT INTO Ledger (topic_id, entity_id, attribute_id, value,
@@ -569,7 +534,6 @@ class TestContestedDetection:
                     (topic_id, eid, aid),
                 )
             contested = db.get_contested_ledger_pairs(topic_id)
-            # Should not flag empty-vs-nonempty as contested
             assert len(contested) == 0
         finally:
             self._cleanup(topic_id)

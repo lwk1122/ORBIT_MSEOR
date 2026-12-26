@@ -120,7 +120,6 @@ from .db import (
 from .embedding import aget_embedding
 from . import analytics
 
-# Expose db functions that don't need additional api logic
 __all__ = [
     "get_current_topic",
     "get_topic",
@@ -266,13 +265,11 @@ def _merge_ranked_rows(*groups, limit: int):
 
 def get_current_topic():
     with get_db() as conn:
-        # Priority: active topics first
         row = conn.execute(
             "SELECT * FROM Topic WHERE status IN ('Running','Started','Paused') ORDER BY id DESC LIMIT 1"
         ).fetchone()
         if row:
             return _dict(row)
-        # Fallback: latest topic
         row = conn.execute("SELECT * FROM Topic ORDER BY id DESC LIMIT 1").fetchone()
         return _dict(row)
 
@@ -351,7 +348,6 @@ def get_messages(topic_id, subtopic_id=None, limit=50, msg_type=None):
             f"SELECT * FROM Message WHERE {' AND '.join(clauses)} ORDER BY id DESC LIMIT ?",
             params,
         ).fetchall()
-        # Return in chronological order
         return [_dict(r) for r in reversed(rows)]
 
 
@@ -365,7 +361,6 @@ def get_messages_since(
 def create_topic(summary, detail, config=None):
     from . import topic_config
 
-    # Validate config before creating topic
     if config and isinstance(config, dict):
         for key, value in config.items():
             ok, err = topic_config.validate_config_value(key, str(value))
@@ -436,7 +431,6 @@ def post_message(
                 summary,
             ),
         )
-        # For FTS, we combine content and summary
         fts_content = content
         if summary:
             fts_content = f"{summary}\n\n{content}"
@@ -545,7 +539,6 @@ def insert_claim_and_supersede(
     claim_score: float | None = None,
     status: str = "active",
     candidate_id: int | None = None,
-    # G.4: Structured claim fields
     claim_type: str | None = None,
     scope_tags: str | None = None,
     scope_context: str | None = None,
@@ -1755,9 +1748,6 @@ def get_max_round_number(topic_id: int, subtopic_id: int):
     return db_get_max_round_number(topic_id, subtopic_id)
 
 
-# ---------------------------------------------------------------------------
-# Phase C: KnowledgeEdge + supersede_fact wrappers
-# ---------------------------------------------------------------------------
 
 
 def insert_knowledge_edge(
@@ -1852,9 +1842,6 @@ def search_web_queries_semantic(
     )
 
 
-# ---------------------------------------------------------------------------
-# Phase F.1: TopicConfig wrappers
-# ---------------------------------------------------------------------------
 
 
 def set_topic_config(topic_id: int, key: str, value: str) -> None:
@@ -1869,9 +1856,6 @@ def get_all_topic_config(topic_id: int) -> dict[str, str]:
     return db_get_all_topic_config(topic_id)
 
 
-# ---------------------------------------------------------------------------
-# Phase F.2: HITL wrappers
-# ---------------------------------------------------------------------------
 
 
 def pause_topic(topic_id: int, stage: str) -> None:
@@ -1907,9 +1891,6 @@ def mark_injection_processed(injection_id: int) -> None:
     db_mark_injection_processed(injection_id)
 
 
-# ---------------------------------------------------------------------------
-# Phase F.3: Report wrappers
-# ---------------------------------------------------------------------------
 
 
 def save_report(topic_id: int, report_json: str) -> None:
@@ -1928,22 +1909,17 @@ def get_report(topic_id: int) -> str | None:
         return row["report_json"] if row and row["report_json"] else None
 
 
-# ---------------------------------------------------------------------------
-# Phase F.5: Topic queue wrappers
-# ---------------------------------------------------------------------------
 
 
 def enqueue_topic(summary: str, detail: str, config: dict | None = None) -> int:
     from . import topic_config
 
-    # Validate config before creating topic
     if config and isinstance(config, dict):
         for key, value in config.items():
             ok, err = topic_config.validate_config_value(key, str(value))
             if not ok:
                 raise ValueError(err)
     with get_db() as conn:
-        # Atomic queue position assignment — subquery prevents race condition
         cursor = conn.execute(
             "INSERT INTO Topic (summary, detail, status, queue_position, queued_at) "
             "VALUES (?, ?, 'Queued', "

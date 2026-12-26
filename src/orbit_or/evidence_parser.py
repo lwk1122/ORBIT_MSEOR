@@ -24,39 +24,28 @@ def _fact_provider(topic_id: int) -> str:
         logger.debug("[evidence] Fact provider lookup failed: %s", exc)
         return "minimax"
 
-# ---------------------------------------------------------------------------
-# Domain scoring
-# ---------------------------------------------------------------------------
 
 DOMAIN_TIERS: dict[str, float] = {
-    # Tier 1: Wire services + financial data (1.0)
     "reuters.com": 1.0,
     "apnews.com": 1.0,
     "bloomberg.com": 1.0,
-    # Tier 2: Major financial press (0.9)
     "ft.com": 0.9,
     "wsj.com": 0.9,
     "economist.com": 0.9,
     "nytimes.com": 0.9,
-    # Tier 3: Specialized financial (0.8)
     "cnbc.com": 0.8,
     "marketwatch.com": 0.8,
     "investing.com": 0.8,
-    # Tier 4: Government/institutional (0.85)
     "imf.org": 0.85,
     "worldbank.org": 0.85,
     "federalreserve.gov": 0.85,
     "pbc.gov.cn": 0.85,
-    # Tier 5: General news (0.7)
     "bbc.com": 0.7,
     "cnn.com": 0.7,
-    # Tier 6: Mixed (0.5)
     "seekingalpha.com": 0.5,
-    # Tier 7: Low (0.2)
     "reddit.com": 0.2,
     "twitter.com": 0.2,
     "x.com": 0.2,
-    # Academic peer-reviewed (0.85-0.90)
     "nature.com": 0.90,
     "sciencedirect.com": 0.90,
     "ieee.org": 0.85,
@@ -68,14 +57,12 @@ DOMAIN_TIERS: dict[str, float] = {
     "link.aps.org": 0.85,
     "journals.aps.org": 0.85,
     "pnas.org": 0.90,
-    # Top venues (0.80)
     "neurips.cc": 0.80,
     "openreview.net": 0.80,
     "aclanthology.org": 0.80,
     "usenix.org": 0.80,
     "pmc.ncbi.nlm.nih.gov": 0.80,
     "jmlr.org": 0.80,
-    # Preprints / academic aggregators (0.65-0.70)
     "arxiv.org": 0.65,
     "biorxiv.org": 0.65,
     "medrxiv.org": 0.65,
@@ -84,33 +71,26 @@ DOMAIN_TIERS: dict[str, float] = {
     "www.researchgate.net": 0.65,
     "semanticscholar.org": 0.70,
     "www.semanticscholar.org": 0.70,
-    # University repos (0.65)
     "tuprints.ulb.tu-darmstadt.de": 0.65,
-    # Tech press top (0.85)
     "spectrum.ieee.org": 0.85,
     "technologyreview.com": 0.85,
     "eetimes.com": 0.85,
-    # Tech press mid (0.70-0.75)
     "wired.com": 0.70,
     "techcrunch.com": 0.70,
     "venturebeat.com": 0.70,
     "arstechnica.com": 0.70,
     "theverge.com": 0.70,
-    # Big tech research (0.85)
     "research.google": 0.85,
     "deepmind.google": 0.85,
     "ai.meta.com": 0.85,
     "openai.com": 0.85,
-    # Big tech docs (0.75-0.80)
     "developer.nvidia.com": 0.80,
     "learn.microsoft.com": 0.75,
     "cloud.google.com": 0.75,
-    # Data providers (0.80-0.85)
     "gartner.com": 0.85,
     "idc.com": 0.85,
     "trendforce.com": 0.80,
     "pewresearch.org": 0.80,
-    # ML platforms / benchmark aggregators (0.70-0.80)
     "huggingface.co": 0.75,
     "llm-stats.com": 0.70,
     "artificialanalysis.ai": 0.70,
@@ -118,36 +98,29 @@ DOMAIN_TIERS: dict[str, float] = {
     "paperswithcode.com": 0.80,
     "mlcommons.org": 0.90,
     "opencompass.org.cn": 0.75,
-    # Conference proceedings (0.80)
     "proceedings.neurips.cc": 0.80,
     "proceedings.mlr.press": 0.80,
     "iclr.cc": 0.80,
     "thecvf.com": 0.80,
     "aaai.org": 0.80,
-    # Academic publishers — additions (0.70-0.95)
     "science.org": 0.95,
     "cell.com": 0.85,
     "academic.oup.com": 0.85,
     "www.mdpi.com": 0.70,
     "europepmc.org": 0.75,
     "medinform.jmir.org": 0.75,
-    # AI research labs (0.80-0.90)
     "anthropic.com": 0.90,
     "mistral.ai": 0.85,
     "allenai.org": 0.80,
     "research.ibm.com": 0.85,
-    # Big tech research — additions (0.85)
     "machinelearning.apple.com": 0.85,
-    # NVIDIA docs (0.80)
     "docs.api.nvidia.com": 0.80,
     "docs.nvidia.com": 0.80,
     "build.nvidia.com": 0.80,
-    # Semiconductor industry (0.75-0.85)
     "semiconductors.org": 0.85,
     "techinsights.com": 0.80,
     "digitimes.com": 0.75,
     "nextplatform.com": 0.75,
-    # Quantitative finance / central banks (0.85-0.90)
     "stlouisfed.org": 0.90,
     "www.dallasfed.org": 0.85,
     "www.frbsf.org": 0.85,
@@ -157,16 +130,12 @@ DOMAIN_TIERS: dict[str, float] = {
     "ecb.europa.eu": 0.90,
     "nber.org": 0.85,
     "www.weforum.org": 0.75,
-    # Standards bodies (0.85)
     "jedec.org": 0.85,
     "pcisig.com": 0.85,
     "ietf.org": 0.85,
-    # Preprints — finance/economics (0.65)
     "ssrn.com": 0.65,
-    # Reference (0.55-0.60)
     "en.wikipedia.org": 0.60,
     "wikipedia.org": 0.55,
-    # Code (0.60)
     "github.com": 0.60,
 }
 UNKNOWN_DOMAIN_SCORE = 0.4
@@ -178,7 +147,6 @@ def score_domain(domain: str) -> float:
     score = DOMAIN_TIERS.get(normalized)
     if score is not None:
         return score
-    # Wildcard TLD matching
     if normalized.endswith(".gov"):
         return 0.80
     if normalized.endswith(".edu"):
@@ -237,12 +205,9 @@ def check_topic_relevance(title: str, snippet: str, topic_keywords: list[str]) -
         return 1.0
     if hits == 1:
         return 0.8
-    return 0.5  # uncertain, don't hard-block
+    return 0.5
 
 
-# ---------------------------------------------------------------------------
-# Evidence extraction prompt
-# ---------------------------------------------------------------------------
 
 
 def build_evidence_extraction_prompt(
@@ -261,14 +226,12 @@ def build_evidence_extraction_prompt(
     domain = web_row.get("source_domain", "")
     domain_score = score_domain(domain)
 
-    # Entity list
     entity_lines = ["0. [UNSPECIFIED] — choose if unclear"]
     for eid, name in entities:
         entity_lines.append(f"{eid}. {name}")
     entity_lines.append("NEW. [NEW] (name: ___)")
     entity_block = "\n".join(entity_lines)
 
-    # Attribute list with STRICT definitions
     from .server import _ATTR_STRICT_DEFS
 
     attr_lines = ["0. [UNSPECIFIED]"]
@@ -301,9 +264,6 @@ def build_evidence_extraction_prompt(
     )
 
 
-# ---------------------------------------------------------------------------
-# Extraction pipeline
-# ---------------------------------------------------------------------------
 
 
 async def extract_evidence_to_ledger(
@@ -323,7 +283,6 @@ async def extract_evidence_to_ledger(
     domain = web_row.get("source_domain", "")
     domain_sc = score_domain(domain)
 
-    # Filter low-quality domains
     if domain_sc < DOMAIN_SCORE_THRESHOLD:
         api.mark_web_evidence_ledger_processed([web_id])
         logger.debug(
@@ -334,7 +293,6 @@ async def extract_evidence_to_ledger(
         )
         return []
 
-    # Fetch entity/attribute lists
     entities = _ledger.get_entity_numbered_list(topic_id, current_round)
     attributes = _ledger.get_attribute_numbered_list(topic_id)
 
@@ -362,7 +320,7 @@ async def extract_evidence_to_ledger(
         api.mark_web_evidence_ledger_processed([web_id])
         return []
 
-    from .server import parse_clerk_ledger_output  # lazy to avoid circular deps
+    from .server import parse_clerk_ledger_output
 
     parsed = parse_clerk_ledger_output(
         resp,
@@ -433,9 +391,6 @@ async def extract_evidence_to_ledger(
     return results
 
 
-# ---------------------------------------------------------------------------
-# Pending promotion
-# ---------------------------------------------------------------------------
 
 
 def try_promote_pending_entries(topic_id: int, current_round: int) -> int:
@@ -448,8 +403,6 @@ def try_promote_pending_entries(topic_id: int, current_round: int) -> int:
         source_ref = entry.get("source_ref", "")
         pending_id = entry["id"]
 
-        # Resolve both fields — skip if either is still missing to avoid
-        # cascading duplicate pending entries in normalize_and_upsert.
         entity_id = _ledger.resolve_entity(
             raw_text, topic_id, round_number=current_round
         )
@@ -485,7 +438,6 @@ def try_promote_pending_entries(topic_id: int, current_round: int) -> int:
                 "[evidence] Pending promotion failed for %d: %s", pending_id, exc
             )
 
-    # Cleanup expired
     expired = db.expire_ledger_pending(current_round)
     if expired:
         logger.info(
@@ -495,9 +447,6 @@ def try_promote_pending_entries(topic_id: int, current_round: int) -> int:
     return promoted
 
 
-# ---------------------------------------------------------------------------
-# Pass 2: Fact extraction from WebEvidence (Wikidata-style structured facts)
-# ---------------------------------------------------------------------------
 
 _FACT_EXTRACTION_PROMPT_TEMPLATE = (
     "Extract ATOMIC factual statements from this web search result.\n"
@@ -591,7 +540,6 @@ async def extract_facts_from_evidence(
     if not snippet.strip():
         return []
 
-    # Try safe_fetch for enrichment
     extra_content_block = ""
     if url and is_fetch_allowed(url):
         try:
@@ -655,7 +603,6 @@ async def extract_facts_from_evidence(
             logger.debug("[evidence-facts] Validation failed for W%s: %s", web_id, err)
             continue
 
-        # Subject snapping
         snapped_subject = snap_subject(validated.proposition.subject_entity, topic_id)
 
         source_refs = validated.source_refs or [f"W{web_id}"]
@@ -672,7 +619,6 @@ async def extract_facts_from_evidence(
         if not canonical_text.strip():
             continue
 
-        # Dedup check
         if api.fact_candidate_exists(topic_id, canonical_text, statuses=("pending",)):
             continue
         if api.fact_exists(topic_id, canonical_text):
@@ -681,7 +627,7 @@ async def extract_facts_from_evidence(
         candidate_id = api.create_fact_candidate_with_stage(
             topic_id,
             subtopic_id,
-            None,  # writer_msg_id
+            None,
             canonical_text,
             fact_stage="web_extracted",
             candidate_type="sourced_claim",
@@ -705,9 +651,6 @@ async def extract_facts_from_evidence(
     return created_ids
 
 
-# ---------------------------------------------------------------------------
-# Unified extraction: single LLM call for both Ledger + Facts
-# ---------------------------------------------------------------------------
 
 _UNIFIED_EXTRACTION_PROMPT_TEMPLATE = (
     "Extract ALL structured data from this web search result in a SINGLE pass.\n"
@@ -806,7 +749,7 @@ async def extract_all_from_evidence(
         build_canonical_text,
     )
     from .json_utils import extract_json_object
-    from .server import parse_clerk_ledger_output  # lazy to avoid circular deps
+    from .server import parse_clerk_ledger_output
 
     web_id = web_row.get("id")
     if web_id is None:
@@ -815,7 +758,6 @@ async def extract_all_from_evidence(
     domain = web_row.get("source_domain", "")
     domain_sc = score_domain(domain)
 
-    # Filter low-quality domains
     if domain_sc < DOMAIN_SCORE_THRESHOLD:
         api.mark_web_evidence_ledger_processed([web_id])
         logger.debug(
@@ -835,7 +777,6 @@ async def extract_all_from_evidence(
         api.mark_web_evidence_ledger_processed([web_id])
         return [], []
 
-    # FA-5: Topic relevance check
     topic = api.get_topic(topic_id) if topic_id else None
     if topic:
         topic_words = [
@@ -846,7 +787,6 @@ async def extract_all_from_evidence(
         relevance = check_topic_relevance(title, snippet, topic_words)
         domain_sc *= relevance
 
-    # Try safe_fetch for enrichment
     extra_content_block = ""
     if url and is_fetch_allowed(url):
         try:
@@ -856,11 +796,9 @@ async def extract_all_from_evidence(
         except Exception:
             pass
 
-    # Fetch entity/attribute lists for Ledger section
     entities = _ledger.get_entity_numbered_list(topic_id, current_round)
     attributes = _ledger.get_attribute_numbered_list(topic_id)
 
-    # Build entity/attribute blocks
     entity_lines = ["0. [UNSPECIFIED] — choose if unclear"]
     for eid, name in entities:
         entity_lines.append(f"{eid}. {name}")
@@ -913,7 +851,6 @@ async def extract_all_from_evidence(
         api.mark_web_evidence_ledger_processed([web_id])
         return [], []
 
-    # Try to parse as unified JSON
     parsed = extract_json_object(resp)
 
     ledger_results: list[dict] = []
@@ -921,10 +858,8 @@ async def extract_all_from_evidence(
 
     try:
         if isinstance(parsed, dict):
-            # --- Ledger entries ---
             ledger_lines = parsed.get("ledger_entries", [])
             if isinstance(ledger_lines, list) and ledger_lines:
-                # Re-join lines and parse via existing pipeline
                 raw_text = "\n".join(str(line) for line in ledger_lines)
                 ledger_parsed = parse_clerk_ledger_output(
                     raw_text,
@@ -978,15 +913,12 @@ async def extract_all_from_evidence(
                                 exc,
                             )
 
-            # --- Facts ---
             facts_raw = parsed.get("facts", [])
-            # Track ledger_indices per fact for edge creation
             fact_ledger_indices: list[list[int]] = []
             if isinstance(facts_raw, list):
                 for fact_data in facts_raw[:_MAX_FACTS_PER_EVIDENCE]:
                     if not isinstance(fact_data, dict):
                         continue
-                    # Capture ledger_indices before validation strips it
                     raw_ledger_indices = fact_data.get("ledger_indices") or []
                     if not isinstance(raw_ledger_indices, list):
                         raw_ledger_indices = []
@@ -1048,13 +980,7 @@ async def extract_all_from_evidence(
                         canonical_text[:80],
                     )
 
-            # Phase C: Create KnowledgeEdge links
-            # Note: Ledger→FactCandidate and Web→FactCandidate edges are NOT
-            # created here because fact_ids are FactCandidate IDs (not Fact IDs).
-            # Those edges are created in librarian_processor.py when the candidate
-            # is promoted to a Fact.
 
-            # derived_from edges: web_evidence → ledger (Ledger IDs are real)
             for lr in ledger_results:
                 if lr.get("ledger_id"):
                     db.insert_knowledge_edge(
@@ -1067,7 +993,6 @@ async def extract_all_from_evidence(
                         created_by="extract_all_from_evidence",
                     )
         else:
-            # Fallback: try old pipe-delimited format (ledger only)
             ledger_parsed = parse_clerk_ledger_output(
                 resp,
                 entities,
@@ -1133,9 +1058,6 @@ async def extract_all_from_evidence(
     return ledger_results, fact_ids
 
 
-# ---------------------------------------------------------------------------
-# Ledger backfill: fill missing unit/time on incomplete entries
-# ---------------------------------------------------------------------------
 
 _BACKFILL_PROMPT_TEMPLATE = (
     "You have a structured data entry with MISSING fields. "
@@ -1171,18 +1093,15 @@ async def backfill_ledger_entry(
     unit = entry.get("unit")
     valid_from = entry.get("valid_from")
 
-    # Only backfill if something is missing
     if unit and valid_from:
         return None
 
     source_ref = entry.get("source_ref", "")
-    # Find matching web evidence by source_ref [W<id>]
     w_ids = [int(m) for m in re.findall(r"\[?W(\d+)\]?", source_ref)]
     matching_rows = [r for r in web_rows if r.get("id") in w_ids]
     if not matching_rows:
         return None
 
-    # Collect snippets and URL
     url = matching_rows[0].get("url", "") or ""
     snippets = "\n---\n".join(
         (r.get("snippet", "") or "").strip() for r in matching_rows if r.get("snippet")
@@ -1190,7 +1109,6 @@ async def backfill_ledger_entry(
     if not snippets:
         return None
 
-    # Try safe_fetch for extra context
     extra_content_block = ""
     if url and is_fetch_allowed(url):
         try:
@@ -1200,7 +1118,6 @@ async def backfill_ledger_entry(
         except Exception:
             pass
 
-    # Resolve entity/attribute names
     entity_name = "Unknown"
     attr_name = "Unknown"
     eid = entry.get("entity_id")
@@ -1257,7 +1174,6 @@ async def backfill_ledger_entry(
     if not updates:
         return None
 
-    # Apply updates to DB
     with db.get_db() as conn:
         if "unit" in updates:
             conn.execute(
@@ -1286,7 +1202,6 @@ async def backfill_incomplete_ledger_entries(topic_id: int, current_round: int) 
 
     Only processes entries created in the current round. Returns count updated.
     """
-    # Get incomplete entries
     incomplete = db.get_ledger_entries(topic_id)
     incomplete = [
         e
@@ -1297,11 +1212,10 @@ async def backfill_incomplete_ledger_entries(topic_id: int, current_round: int) 
     if not incomplete:
         return 0
 
-    # Load all web evidence for this topic (for snippet lookup)
     web_rows = db.get_web_evidence_for_topic(topic_id)
 
     updated = 0
-    for entry in incomplete[:10]:  # cap per batch
+    for entry in incomplete[:10]:
         try:
             result = await backfill_ledger_entry(topic_id, entry, web_rows)
             if result:
@@ -1319,9 +1233,6 @@ async def backfill_incomplete_ledger_entries(topic_id: int, current_round: int) 
     return updated
 
 
-# ---------------------------------------------------------------------------
-# Code Evidence → Ledger + FactCandidate extraction (CE-1)
-# ---------------------------------------------------------------------------
 
 
 async def extract_from_code_evidence(
@@ -1353,7 +1264,6 @@ async def extract_from_code_evidence(
     if not snippet:
         return [], []
 
-    # Fetch entity/attribute lists for Ledger section
     entities = _ledger.get_entity_numbered_list(topic_id, current_round)
     attributes = _ledger.get_attribute_numbered_list(topic_id)
 
@@ -1381,7 +1291,6 @@ async def extract_from_code_evidence(
         entity_block=entity_block,
         attr_block=attr_block,
     )
-    # Fix citation prefix: template produces [W{id}] but code evidence uses [E{id}]
     prompt = prompt.replace(f"[W{code_evidence_id}]", f"[E{code_evidence_id}]").replace(
         f'"W{code_evidence_id}"', f'"E{code_evidence_id}"'
     )
@@ -1420,7 +1329,6 @@ async def extract_from_code_evidence(
         if not isinstance(parsed, dict):
             return [], []
 
-        # --- Ledger entries ---
         ledger_lines = parsed.get("ledger_entries", [])
         if isinstance(ledger_lines, list) and ledger_lines:
             raw_text = "\n".join(str(line) for line in ledger_lines)
@@ -1469,7 +1377,6 @@ async def extract_from_code_evidence(
                         ledger_results.append(
                             {"ledger_id": lid, "status": status, **entry}
                         )
-                        # code_evidence → ledger edge
                         db.insert_knowledge_edge(
                             topic_id,
                             code_evidence_id,
@@ -1486,7 +1393,6 @@ async def extract_from_code_evidence(
                             exc,
                         )
 
-        # --- Facts ---
         facts_raw = parsed.get("facts", [])
         if isinstance(facts_raw, list):
             for fact_data in facts_raw[:_MAX_FACTS_PER_EVIDENCE]:

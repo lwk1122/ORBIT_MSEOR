@@ -17,24 +17,20 @@ class ChatState(TypedDict):
     subtopic_id: int
     pending_subtopics: List[Dict[str, Any]]
 
-    # Execution Round State
     pending_turns: List[TurnSpec]
     current_actor: str
     current_turn_kind: str
     search_retry_count: int
 
-    # Stage-based execution
     pending_stages: NotRequired[List[Dict[str, Any]]]
     current_stage: NotRequired[Optional[Dict[str, Any]]]
 
-    # DAPA Mechanics
     dog_target: Optional[str]
     cat_target: Optional[str]
     tron_target: Optional[str]
     spectator_target: Optional[str]
     spectator_web_boost_target: Optional[str]
 
-    # Internal routing markers
     phase: str
     subtopic_exhausted: bool
     round_number: int
@@ -47,11 +43,9 @@ class ChatState(TypedDict):
     final_librarian_reentry_count: NotRequired[int]
     subtopic_vote_cycle: NotRequired[int]
 
-    # Circuit breaker (cognitive yield tracking)
     fact_count_1_round_ago: NotRequired[int]
     fact_count_2_rounds_ago: NotRequired[int]
 
-    # Gap-triggered search
     active_evidence_gaps: NotRequired[List[Dict[str, Any]]]
     gap_search_active: NotRequired[bool]
     gap_search_directive: NotRequired[Optional[Dict[str, Any]]]

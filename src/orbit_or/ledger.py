@@ -17,9 +17,6 @@ from . import db
 
 logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# L1: Timeframe normalizer
-# ---------------------------------------------------------------------------
 
 _MONTH_MAP = {
     "jan": "01",
@@ -84,9 +81,6 @@ def normalize_timeframe(raw: str) -> str:
     return ""
 
 
-# ---------------------------------------------------------------------------
-# L1b: Timeframe → interval conversion (ISO date ranges)
-# ---------------------------------------------------------------------------
 
 _MONTH_LAST_DAY = {
     "01": "31",
@@ -135,7 +129,6 @@ def _year_range(m: re.Match[str]) -> tuple[str, str]:
 _INTERVAL_PATTERNS: list[
     tuple[re.Pattern[str], Callable[[re.Match[str]], tuple[str, str]]]
 ] = [
-    # Quarters
     (
         re.compile(r"Q([1-4])\s*(\d{4})", re.IGNORECASE),
         lambda m: (
@@ -150,7 +143,6 @@ _INTERVAL_PATTERNS: list[
             f"{m.group(1)}-{_QUARTER_RANGES[m.group(2)][1]}",
         ),
     ),
-    # Halves
     (
         re.compile(r"H([12])\s*(\d{4})", re.IGNORECASE),
         lambda m: (
@@ -165,7 +157,6 @@ _INTERVAL_PATTERNS: list[
             f"{m.group(1)}-{_HALF_RANGES[m.group(2)][1]}",
         ),
     ),
-    # Month ranges: "Jan-Mar 2024"
     (
         re.compile(
             rf"({_MONTH_PATTERN})\w*\s*[-–]\s*({_MONTH_PATTERN})\w*\s+(\d{{4}})",
@@ -173,7 +164,6 @@ _INTERVAL_PATTERNS: list[
         ),
         _month_range,
     ),
-    # Single month: "March 2025"
     (
         re.compile(rf"({_MONTH_PATTERN})\w*\s+(\d{{4}})", re.IGNORECASE),
         lambda m: (
@@ -181,7 +171,6 @@ _INTERVAL_PATTERNS: list[
             f"{m.group(2)}-{_MONTH_MAP[m.group(1)[:3].lower()]}-{_MONTH_LAST_DAY[_MONTH_MAP[m.group(1)[:3].lower()]]}",
         ),
     ),
-    # Relative qualifiers
     (
         re.compile(r"(?:end\s+of|late)\s+(\d{4})", re.IGNORECASE),
         lambda m: (f"{m.group(1)}-10-01", f"{m.group(1)}-12-31"),
@@ -202,12 +191,10 @@ _INTERVAL_PATTERNS: list[
         re.compile(r"(?:after|post[-\s]?|since)\s*(\d{4})", re.IGNORECASE),
         lambda m: (f"{int(m.group(1))+1}-01-01", f"{int(m.group(1))+5}-12-31"),
     ),
-    # Specific date: "2024-07-01"
     (
         re.compile(r"^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$"),
         lambda m: (m.group(0), m.group(0)),
     ),
-    # Year-month: "2025-03"
     (
         re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$"),
         lambda m: (
@@ -215,18 +202,15 @@ _INTERVAL_PATTERNS: list[
             f"{m.group(1)}-{m.group(2)}-{_MONTH_LAST_DAY[m.group(2)]}",
         ),
     ),
-    # Year ranges: "2024-2026"
     (re.compile(r"(\d{4})\s*[-–—]+\s*(\d{4})(?!\d)"), _year_range),
     (
         re.compile(r"(\d{4})\s+to\s+(\d{4})", re.IGNORECASE),
         lambda m: (f"{m.group(1)}-01-01", f"{m.group(2)}-12-31"),
     ),
-    # Decades: "2020s"
     (
         re.compile(r"^(\d{4})s$", re.IGNORECASE),
         lambda m: (f"{m.group(1)}-01-01", f"{int(m.group(1))+9}-12-31"),
     ),
-    # Fiscal year: "FY2025"
     (
         re.compile(r"FY\s*(\d{4})", re.IGNORECASE),
         lambda m: (f"{m.group(1)}-01-01", f"{m.group(1)}-12-31"),
@@ -275,9 +259,6 @@ def intervals_overlap(
     return True
 
 
-# ---------------------------------------------------------------------------
-# L1c: parse_time_field (MM/DD/YYYY prompt format + fallback)
-# ---------------------------------------------------------------------------
 
 _MMDDYYYY_RE = re.compile(r"(\d{2})/(\d{2})/(\d{4})\s*-\s*(\d{2})/(\d{2})/(\d{4})")
 
@@ -301,13 +282,10 @@ def parse_time_field(raw: str | None) -> tuple[str | None, str | None]:
             vt_date = datetime.date(int(m.group(6)), int(m.group(4)), int(m.group(5)))
             return (vf_date.isoformat(), vt_date.isoformat())
         except ValueError:
-            pass  # invalid date — fall through to timeframe_to_interval
+            pass
     return timeframe_to_interval(text)
 
 
-# ---------------------------------------------------------------------------
-# Credibility-based upsert logic
-# ---------------------------------------------------------------------------
 
 CREDIBILITY_SIMILAR_THRESHOLD = 0.1
 VALUE_EPSILON = 1e-6
@@ -316,10 +294,6 @@ DOMAIN_SCORE_THRESHOLD = 0.6
 _REJECTED_ENTRY_TYPES = {"agent_claim", "synthesized_conclusion"}
 
 
-# ---------------------------------------------------------------------------
-# Timeframe fallback: derive from valid_from/valid_to when normalize_timeframe
-# returns empty
-# ---------------------------------------------------------------------------
 
 _YEAR_RE = re.compile(r"(\d{4})")
 _QUARTER_FROM_MONTH = {
@@ -347,7 +321,6 @@ def _derive_timeframe_from_dates(valid_from: str | None, valid_to: str | None) -
     date_str = valid_from or valid_to
     if not date_str:
         return ""
-    # Try to extract YYYY-MM or just YYYY
     parts = date_str.split("-")
     if len(parts) >= 2 and len(parts[0]) == 4:
         year = parts[0]
@@ -361,9 +334,6 @@ def _derive_timeframe_from_dates(valid_from: str | None, valid_to: str | None) -
     return ""
 
 
-# ---------------------------------------------------------------------------
-# Ledger validation gate (Phase D: LE-1)
-# ---------------------------------------------------------------------------
 
 _PROSE_WORDS_RE = re.compile(
     r"\b(is|was|are|were|should|could|would|the|this|because|therefore|"
@@ -407,7 +377,6 @@ def _validate_ledger_entry(
 
     Returns None if valid, or a rejection reason string.
     """
-    # Rule 1: Numeric bounds — must be finite and min <= max
     if vmin is not None and not math.isfinite(vmin):
         return "non-finite vmin"
     if vmax is not None and not math.isfinite(vmax):
@@ -415,22 +384,16 @@ def _validate_ledger_entry(
     if vmin is not None and vmax is not None and vmin > vmax:
         return "vmin > vmax"
 
-    # Rule 2: Unit must be in UNIT_ENUM or None
     if unit is not None and unit not in _UNIT_ENUM_SET:
         return f"invalid unit: {unit}"
 
-    # Rule 3: Prose detection — reject if raw_value has >5 whitespace tokens
-    # and no numeric was parsed
     word_count = len(raw_value.split())
     if word_count > 5 and vmin is None and vmax is None:
         return "prose without numeric"
 
-    # Rule 4: Prose patterns — reject if value matches common prose words
-    # when word count > 3
     if word_count > 3 and _PROSE_WORDS_RE.search(raw_value):
         return "prose pattern detected"
 
-    # Rule 5: Entity/Attribute not UNSPECIFIED (id == 0)
     if entity_id is not None and entity_id == 0:
         return "unspecified entity"
     if attribute_id is not None and attribute_id == 0:
@@ -476,7 +439,6 @@ def determine_upsert_action(
         return "INSERT", None
     new_unit = new_entry.get("unit") or ""
 
-    # Sort by domain_score descending so highest-credibility entry is compared first
     sorted_existing = sorted(
         existing_entries, key=lambda e: (e.get("domain_score") or 0), reverse=True
     )
@@ -488,12 +450,10 @@ def determine_upsert_action(
         ex_unit = existing.get("unit") or ""
         if ex_unit != new_unit:
             continue
-        # Check time overlap
         new_interval = (new_entry.get("valid_from"), new_entry.get("valid_to"))
         ex_interval = (existing.get("valid_from"), existing.get("valid_to"))
         if not intervals_overlap(new_interval, ex_interval):
             continue
-        # Overlapping time + same entity/attr/unit → compare values
         ex_min = existing.get("min_val")
         ex_max = existing.get("max_val")
         if ex_min is None or ex_max is None:
@@ -522,9 +482,6 @@ def determine_upsert_action(
     return "INSERT", None
 
 
-# ---------------------------------------------------------------------------
-# L2: Entity/Attribute alias resolution
-# ---------------------------------------------------------------------------
 
 ALIAS_CONFIRMATION_THRESHOLD = 2
 
@@ -583,9 +540,6 @@ def add_attribute_with_aliases(
     )
 
 
-# ---------------------------------------------------------------------------
-# L3: Value/Unit normalizer
-# ---------------------------------------------------------------------------
 
 UNIT_ENUM = [
     "USD",
@@ -625,7 +579,6 @@ _UNIT_ALIASES: dict[str, str] = {
     "eur": "EUR",
     "euros": "EUR",
     "euro": "EUR",
-    # ¥ is ambiguous between CNY and JPY — omitted; use explicit aliases
     "cny": "CNY",
     "yuan": "CNY",
     "rmb": "CNY",
@@ -647,7 +600,6 @@ _NUMBER_RE = re.compile(r"[+-]?\d+(?:,\d{3})*(?:\.\d+)?")
 _SCALE_PATTERN = "|".join(
     re.escape(k) for k in sorted(SCALE_WORDS, key=len, reverse=True)
 )
-# Allow scale words to follow digits without whitespace (e.g., "100k", "1.5bn")
 _SCALE_RE = re.compile(rf"(?:\d\s*)?({_SCALE_PATTERN})\b", re.IGNORECASE)
 
 
@@ -690,7 +642,6 @@ def normalize_value(raw: str) -> tuple[float | None, float | None, str | None]:
     unit = _detect_unit(text)
     scale = _detect_scale(text)
 
-    # Check for range patterns: X-Y, X to Y, X–Y
     range_match = re.search(
         r"([+-]?\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:%\s*)?(?:[-–]|to)\s*([+-]?\d+(?:,\d{3})*(?:\.\d+)?)\s*(%)?",
         text,
@@ -707,7 +658,6 @@ def normalize_value(raw: str) -> tuple[float | None, float | None, str | None]:
             hi *= scale
         return lo, hi, unit
 
-    # Check for one-sided ranges: "up to X", "at least X", "over X"
     up_to_match = re.search(
         r"(?:up\s+to|at\s+most|no\s+more\s+than)\s+([+-]?\d+(?:,\d{3})*(?:\.\d+)?)",
         text,
@@ -730,7 +680,6 @@ def normalize_value(raw: str) -> tuple[float | None, float | None, str | None]:
             lo *= scale
         return lo, None, unit
 
-    # Single number
     numbers = _NUMBER_RE.findall(text)
     if numbers:
         val = _parse_number(numbers[0])
@@ -741,9 +690,6 @@ def normalize_value(raw: str) -> tuple[float | None, float | None, str | None]:
     return None, None, unit
 
 
-# ---------------------------------------------------------------------------
-# Source reference normalization
-# ---------------------------------------------------------------------------
 
 _CITATION_RE = re.compile(r"\[?([DMWLFCEA]\d+)\]?")
 
@@ -762,9 +708,7 @@ def normalize_source_ref(raw: str) -> str:
         return ""
     markers = _CITATION_RE.findall(raw)
     if not markers:
-        # No citation markers — keep truncated original as fallback
         return raw.strip()[:100]
-    # Deduplicate while preserving order
     seen: set[str] = set()
     unique: list[str] = []
     for m in markers:
@@ -774,9 +718,6 @@ def normalize_source_ref(raw: str) -> str:
     return " ".join(unique)
 
 
-# ---------------------------------------------------------------------------
-# Decontextualization
-# ---------------------------------------------------------------------------
 
 
 def decontextualize_ledger_entry(
@@ -795,7 +736,6 @@ def decontextualize_ledger_entry(
     config_json: str | None = None,
 ) -> str:
     """Template-based decontextualization. No LLM."""
-    # Enrich entity name with config details
     display_entity = entity_name
     if config_json:
         try:
@@ -809,7 +749,6 @@ def decontextualize_ledger_entry(
         except (json.JSONDecodeError, TypeError):
             pass
 
-    # Build the main description based on stat_type
     if stat_type == "mean_std" and value_std is not None:
         main = f"{display_entity} {attr_name} = {value} +/- {value_std}"
     elif stat_type == "delta":
@@ -829,7 +768,6 @@ def decontextualize_ledger_entry(
             main += f" = {value}"
 
     parts = [main]
-    # Append statistical context
     stat_extras = []
     if value_p is not None and stat_type != "p_value":
         stat_extras.append(f"p={value_p}")
@@ -847,9 +785,6 @@ def decontextualize_ledger_entry(
     return ", ".join(parts)
 
 
-# ---------------------------------------------------------------------------
-# Abbreviation expansion
-# ---------------------------------------------------------------------------
 
 
 def expand_abbreviations(text: str, topic_id: int) -> str:
@@ -872,7 +807,6 @@ def expand_abbreviations(text: str, topic_id: int) -> str:
     if not alias_map:
         return text
 
-    # Sort longest-first to avoid partial replacements
     for alias in sorted(alias_map, key=len, reverse=True):
         escaped = re.escape(alias)
         left_b = r"\b" if alias[0].isalnum() or alias[0] == "_" else ""
@@ -883,9 +817,6 @@ def expand_abbreviations(text: str, topic_id: int) -> str:
     return text
 
 
-# ---------------------------------------------------------------------------
-# Normalize-and-upsert orchestrator (Phase 2 entry point)
-# ---------------------------------------------------------------------------
 
 
 _PENDING_TTL_ROUNDS = 3
@@ -912,7 +843,6 @@ def normalize_and_upsert(
     min_val: float | None = None,
     max_val: float | None = None,
     unit: str | None = None,
-    # Phase G: rich statistical fields
     stat_type: str | None = None,
     value_mean: float | None = None,
     value_std: float | None = None,
@@ -930,14 +860,12 @@ def normalize_and_upsert(
     status: 'inserted', 'updated', 'skipped', 'pending', 'deduplicated',
             'rejected', 'replaced', 'discarded', 'conflict'.
     """
-    # Entry-type gate: reject agent_claim / synthesized_conclusion
     if entry_type in _REJECTED_ENTRY_TYPES:
         logger.debug(
             "[ledger] Rejected entry_type=%s (source_ref=%s)", entry_type, source_ref
         )
         return None, "rejected"
 
-    # Domain score gate
     if domain_score is not None and domain_score < DOMAIN_SCORE_THRESHOLD:
         logger.debug(
             "[ledger] Rejected low domain_score=%.2f (source_ref=%s)",
@@ -946,22 +874,17 @@ def normalize_and_upsert(
         )
         return None, "rejected"
 
-    # Reject empty values early
     if not raw_value or not raw_value.strip():
         logger.debug("[ledger] Rejected empty raw_value (source_ref=%s)", source_ref)
         return None, "skipped"
 
-    # L1: Timeframe — use pre-parsed valid_from/valid_to if provided, else parse
     if valid_from is None and valid_to is None:
         valid_from, valid_to = parse_time_field(raw_timeframe or "")
     normalized_tf = normalize_timeframe(raw_timeframe or "")
-    # LE-4: Derive timeframe from valid_from/valid_to when normalize_timeframe empty
     if not normalized_tf and (valid_from or valid_to):
         normalized_tf = _derive_timeframe_from_dates(valid_from, valid_to)
     ttl = (current_round + _PENDING_TTL_ROUNDS) if current_round is not None else None
 
-    # L3: Value/Unit — use pre-parsed min_val/max_val if provided, else parse
-    # Preserve caller-provided unit; only derive from raw_value if not provided
     caller_unit = unit
     if min_val is not None or max_val is not None:
         vmin = min_val if min_val is not None else max_val
@@ -976,13 +899,11 @@ def normalize_and_upsert(
             unit = caller_unit
         else:
             unit = parsed_unit
-        # Normalize one-sided ranges to point values for dedup
         if vmin is not None and vmax is None:
             vmax = vmin
         elif vmax is not None and vmin is None:
             vmin = vmax
 
-    # LE-1: Validation gate (rules 1-4: numeric bounds, unit, prose)
     rejection = _validate_ledger_entry(
         raw_value=raw_value,
         vmin=vmin,
@@ -995,11 +916,9 @@ def normalize_and_upsert(
         )
         return None, "rejected"
 
-    # Normalize source_ref to citation markers only
     source_ref = normalize_source_ref(source_ref)
 
     with db.get_db() as conn:
-        # L2: Entity resolution
         if entity_id is None and raw_entity:
             entity_id = resolve_entity(raw_entity, topic_id, conn=conn)
         if entity_id is None:
@@ -1016,7 +935,6 @@ def normalize_and_upsert(
             )
             return None, "pending"
 
-        # L2: Attribute resolution
         if attribute_id is None and raw_attribute:
             attribute_id = resolve_attribute(raw_attribute, topic_id, conn=conn)
         if attribute_id is None:
@@ -1033,7 +951,6 @@ def normalize_and_upsert(
             )
             return None, "pending"
 
-        # LE-1: Validation gate rule 5 (entity/attribute not UNSPECIFIED)
         rejection5 = _validate_ledger_entry(
             raw_value=raw_value,
             vmin=vmin,
@@ -1050,7 +967,6 @@ def normalize_and_upsert(
             )
             return None, "rejected"
 
-        # Credibility-based upsert: query existing entries for same (entity, attribute)
         existing_rows = conn.execute(
             """SELECT id, entity_id, attribute_id, value_numeric_min AS min_val,
                       value_numeric_max AS max_val, unit, domain_score,
@@ -1082,20 +998,16 @@ def normalize_and_upsert(
             if matched_id is not None:
                 db.merge_ledger_source_ref(matched_id, source_ref, conn=conn)
                 return matched_id, "deduplicated"
-            # Should not reach here — determine_upsert_action guarantees a match
             logger.warning("[ledger] DUPLICATE action but no matched_id returned")
             return None, "deduplicated"
 
         if action == "REPLACE":
             if matched_id is not None:
-                # Merge old source_ref before overwriting fields
                 db.merge_ledger_source_ref(matched_id, source_ref, conn=conn)
-                # Recompute decontextualized for the replacement values
                 entity = db.get_ledger_entity(entity_id, conn=conn)
                 entity_name = entity["canonical_name"] if entity else "Unknown"
                 attr = db.get_ledger_attribute(attribute_id, conn=conn)
                 attr_name = attr["canonical_name"] if attr else "Unknown"
-                # Resolve baseline entity name for decontextualization
                 baseline_name = None
                 if baseline_entity_id:
                     bl = db.get_ledger_entity(baseline_entity_id, conn=conn)
@@ -1156,7 +1068,6 @@ def normalize_and_upsert(
                 "[ledger] REPLACE action but no matched_id returned; falling through to INSERT"
             )
 
-        # Decontextualize
         entity = db.get_ledger_entity(entity_id, conn=conn)
         entity_name = entity["canonical_name"] if entity else "Unknown"
         attr = db.get_ledger_attribute(attribute_id, conn=conn)
@@ -1181,7 +1092,6 @@ def normalize_and_upsert(
             config_json=config_json,
         )
 
-        # L4: Upsert (INSERT or CONFLICT)
         lid, was_inserted = db.upsert_ledger_entry(
             topic_id=topic_id,
             subtopic_id=subtopic_id,
@@ -1214,20 +1124,18 @@ def normalize_and_upsert(
             conn=conn,
         )
 
-        # If this was a CONFLICT action, create a conflicts_with edge
         if action == "CONFLICT":
             new_unit_norm = unit or ""
             for ex in existing_entries:
                 if ex["id"] == lid:
-                    continue  # skip self-edge (ON CONFLICT UPDATE can reuse id)
+                    continue
                 ex_unit = ex.get("unit") or ""
                 if ex_unit != new_unit_norm:
-                    continue  # only conflict with same-unit entries
+                    continue
                 ex_interval = (ex.get("valid_from"), ex.get("valid_to"))
                 new_interval = (valid_from, valid_to)
                 if not intervals_overlap(new_interval, ex_interval):
                     continue
-                # Skip entries with identical values — not a real conflict
                 ex_min_v = ex.get("min_val")
                 ex_max_v = ex.get("max_val")
                 if (
@@ -1255,9 +1163,6 @@ def normalize_and_upsert(
         return lid, "inserted" if was_inserted else "updated"
 
 
-# ---------------------------------------------------------------------------
-# Skynet seeding
-# ---------------------------------------------------------------------------
 
 SEED_PROMPT = """Analyze this topic/subtopic. Identify key entities and measurable attributes.
 
@@ -1357,9 +1262,6 @@ async def seed_ledger_from_topic(
     )
 
 
-# ---------------------------------------------------------------------------
-# Numbered list helpers (for Clerk prompt)
-# ---------------------------------------------------------------------------
 
 
 def get_entity_numbered_list(
@@ -1392,9 +1294,6 @@ def get_attribute_numbered_list(
         return [(r["id"], r["canonical_name"]) for r in rows]
 
 
-# ---------------------------------------------------------------------------
-# Auto-generate conflict edges
-# ---------------------------------------------------------------------------
 
 
 def auto_generate_conflict_edges(topic_id: int) -> int:

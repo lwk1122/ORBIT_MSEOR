@@ -4386,14 +4386,14 @@ def validate_artifact_source_semantics(
             r"\b(?:all|each)\b.{0,80}\b(?:variables?|quantities|shipments?|decisions?)\b.{0,40}\b(?:must be|are)\b.{0,20}\b(?:nonnegative\s+)?integers?\b",
             normalized_source,
         )
-        or re.search(r"所有.{0,30}(?:变量|数量).{0,20}整数", source_text)
+        or re.search(r"\u6240\u6709.{0,30}(?:\u53d8\u91cf|\u6570\u91cf).{0,20}\u6574\u6570", source_text)
     )
     requires_all_binary = bool(
         re.search(
             r"\b(?:all|each)\b.{0,80}\bvariables?\b.{0,40}\b(?:binary|0\s*[-/]\s*1)\b",
             normalized_source,
         )
-        or re.search(r"所有.{0,30}变量.{0,20}(?:二元|0\s*[-/]\s*1)", source_text)
+        or re.search(r"\u6240\u6709.{0,30}\u53d8\u91cf.{0,20}(?:\u4e8c\u5143|0\s*[-/]\s*1)", source_text)
     )
     if requires_all_integer and any(value != 1 for value in parsed.integrality):
         issues.append(

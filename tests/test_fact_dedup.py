@@ -11,9 +11,6 @@ os.environ["TESTING"] = "1"
 from orbit_or.fact_dedup import check_claim_duplicate, check_fact_duplicate
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 
 def _make_fact_row(fact_id: int, content: str, distance: float) -> dict:
@@ -40,9 +37,6 @@ def _make_claim_row(claim_id: int, content: str) -> dict:
 DUMMY_EMBEDDING = [0.1] * 768
 
 
-# ---------------------------------------------------------------------------
-# check_fact_duplicate
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -60,7 +54,6 @@ async def test_no_candidates_returns_insert():
 @pytest.mark.asyncio
 async def test_candidates_below_threshold_returns_insert():
     """Candidates exist but all below cosine threshold -> INSERT."""
-    # L2 distance of 1.0 -> cosine = 1 - 1.0/2 = 0.5 (below 0.80)
     far_fact = _make_fact_row(10, "Some distant fact", distance=1.0)
     with patch("orbit_or.fact_dedup._db") as mock_db:
         mock_db.search_facts.return_value = [far_fact]
@@ -74,7 +67,6 @@ async def test_candidates_below_threshold_returns_insert():
 @pytest.mark.asyncio
 async def test_duplicate_detected():
     """LLM returns ["M42"] -> DUPLICATE."""
-    # L2 distance of 0.2 -> cosine = 1 - 0.04/2 = 0.98
     close_fact = _make_fact_row(42, "World has 97M new AI roles by 2025", distance=0.2)
     with patch("orbit_or.fact_dedup._db") as mock_db:
         mock_db.search_facts.return_value = [close_fact]
@@ -153,9 +145,6 @@ async def test_fact_provider_operational_error_reraises():
                 await check_fact_duplicate(1, "Some similar fact", DUMMY_EMBEDDING)
 
 
-# ---------------------------------------------------------------------------
-# check_claim_duplicate
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -249,9 +238,6 @@ async def test_claim_insert_when_different():
     assert matched_id is None
 
 
-# ---------------------------------------------------------------------------
-# Integration: librarian_processor dedup
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -298,9 +284,6 @@ async def test_integration_librarian_fact_dedup():
     mock_merge.assert_called_once_with(42, ["W1", "W2"])
 
 
-# ---------------------------------------------------------------------------
-# Phase C: UPDATE / CONTRADICTION
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio

@@ -72,7 +72,6 @@ def test_reorder_queue():
     t1 = api.enqueue_topic("First", "Detail")
     t2 = api.enqueue_topic("Second", "Detail")
     t3 = api.enqueue_topic("Third", "Detail")
-    # Reverse order
     api.reorder_queue([t3, t1, t2])
     q = api.get_topic_queue()
     assert q[0]["id"] == t3
@@ -98,15 +97,11 @@ def test_set_topic_status_accepts_queued():
 
 
 def test_get_current_topic_does_not_return_queued():
-    # Queued topics should not be returned by get_current_topic unless no active topic exists
     t_closed = api.create_topic("Closed", "Detail")
     api.set_topic_status(t_closed, "Closed")
     api.enqueue_topic("Queued", "Detail")
-    # get_current_topic should fall back to the most recent topic (closed or queued)
     current = api.get_current_topic()
-    # It should be the queued one as latest
     assert current is not None
-    # When an active (Running) topic exists, it should be preferred
     t_active = api.create_topic("Active", "Detail")
     api.set_topic_status(t_active, "Running")
     current = api.get_current_topic()
@@ -124,5 +119,4 @@ def test_auto_start_simulation():
     topic = api.get_topic(t1)
     assert topic["status"] == "Started"
     assert topic["queue_position"] is None
-    # No more queued topics
     assert api.get_next_queued_topic() is None

@@ -38,7 +38,6 @@ def topic_id():
     return api.create_topic("Test Topic", "Detail")
 
 
-# --- VikiTracker CRUD ---
 
 
 def test_viki_tracker_table_exists():
@@ -111,7 +110,6 @@ def test_get_open_issues_excludes_maxed():
     assert len(open_issues) == 0
 
 
-# --- Watchdog Checks ---
 
 
 def test_check_missing_spo(topic_id):
@@ -136,7 +134,6 @@ def test_check_missing_spo_none_when_filled(topic_id):
 
 
 def test_check_claim_conflicts(topic_id):
-    # Create two claims with a conflicts_with edge
     claim1 = api.insert_claim(topic_id, None, "Claim A", claim_score=8.0)
     claim2 = api.insert_claim(topic_id, None, "Claim B", claim_score=5.0)
     api.insert_knowledge_edge(
@@ -305,14 +302,11 @@ def test_filter_skips_resolved(topic_id):
     issues = _check_missing_spo(topic_id)
     assert len(issues) >= 1
 
-    # Filter once — should pass through
     filtered = _filter_new_issues(issues)
     assert len(filtered) >= 1
 
-    # Mark as resolved
     mark_viki_resolved(filtered[0]["tracker_id"], "done")
 
-    # Filter again — should be empty
     issues2 = _check_missing_spo(topic_id)
     filtered2 = _filter_new_issues(issues2)
     assert len(filtered2) == 0
@@ -328,7 +322,6 @@ def test_filter_skips_maxed_out(topic_id):
     filtered = _filter_new_issues(issues)
     assert len(filtered) >= 1
 
-    # Max out the check count
     tracker_id = filtered[0]["tracker_id"]
     for _ in range(3):
         increment_viki_check(tracker_id)

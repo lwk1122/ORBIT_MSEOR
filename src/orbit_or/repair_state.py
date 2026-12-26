@@ -95,8 +95,6 @@ class RepairController:
                     ),
                 )
             except sqlite3.IntegrityError as exc:
-                # Duplicate evidence is a normal stop condition. Re-raise only
-                # unrelated database errors.
                 if "UNIQUE constraint failed" in str(exc):
                     return None
                 raise

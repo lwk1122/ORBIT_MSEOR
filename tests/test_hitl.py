@@ -149,7 +149,6 @@ def test_set_topic_status_accepts_paused():
 
 
 def test_get_current_topic_prefers_active():
-    # Create a closed topic and a paused topic
     t1 = api.create_topic("Closed topic", "Detail")
     api.set_topic_status(t1, "Closed")
     t2 = api.create_topic("Paused topic", "Detail")

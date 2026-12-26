@@ -135,7 +135,6 @@ async def test_assemble_rag_context():
         {"id": 6, "content": "Historical message 2", "source": "critic"},
     ]
 
-    # Reranker returns indices and scores
     mock_rerank = AsyncMock(
         side_effect=[
             [(0, 0.9), (1, 0.1)],
@@ -188,7 +187,6 @@ async def test_assemble_rag_context():
                                     assert "Summary 1" in res
                                     assert "[M5]" in res
                                     assert "Historical message 1" in res
-                                    # Fact 2 is dropped because score 0.1 < 0.3
                                     assert "[F2]" not in res
 
 
@@ -438,7 +436,6 @@ async def test_build_query_rag_context_excludes_api_evidence_by_default():
     get_api_evidence.assert_not_called()
 
 
-# --- Tests for _normalize_query_planner_contract fallbacks ---
 
 
 class TestNormalizeQueryPlannerContract:
@@ -468,7 +465,6 @@ class TestNormalizeQueryPlannerContract:
             '{"action": "focus", "reason": "scientist has the strongest data", "target": "scientist"}'
         )
         assert result["parsed_ok"] is True
-        # 'reason' is checked before 'target'
         assert result["query"] == "scientist has the strongest data"
 
     def test_fallback_target_key(self):
@@ -494,7 +490,6 @@ class TestNormalizeQueryPlannerContract:
         assert result == {"parsed_ok": False, "query": ""}
 
 
-# --- Tests for _strip_agent_format_instructions ---
 
 
 class TestStripAgentFormatInstructions:
@@ -504,7 +499,6 @@ class TestStripAgentFormatInstructions:
         assert "【MANDATORY REASONING DRAFTING】" not in result
         assert '"action": "post_message"' not in result
         assert "internal_citation_mapping" not in result
-        # Identity preserved
         assert "You are the Dreamer" in result
 
     def test_strips_skynet_format_blocks(self):
@@ -512,7 +506,6 @@ class TestStripAgentFormatInstructions:
         assert "Depending on the TASK" not in result
         assert '"action": "create_plan"' not in result
         assert '"action": "post_summary"' not in result
-        # Identity preserved
         assert "You are Skynet" in result
 
     def test_strips_writer_format(self):

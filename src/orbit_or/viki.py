@@ -45,9 +45,6 @@ def _batch_topic_id(issues: list[dict]) -> int:
     return int(issues[0].get("topic_id") or 0)
 
 
-# ---------------------------------------------------------------------------
-# Watchdog: Pure SQL checks (zero LLM cost)
-# ---------------------------------------------------------------------------
 
 
 def run_watchdog(topic_id: int) -> list[dict]:
@@ -176,9 +173,8 @@ def _check_orphan_claim_refs(topic_id: int) -> list[dict]:
             "SELECT id, support_fact_ids_json FROM Claim WHERE topic_id = ? AND superseded_by IS NULL",
             (topic_id,),
         ).fetchall()
-        # Collect all referenced fact IDs across all claims
         all_fids: set[int] = set()
-        claim_fids: list[tuple] = []  # (claim_row, fid_list)
+        claim_fids: list[tuple] = []
         for c in claims:
             try:
                 fids = json.loads(c["support_fact_ids_json"] or "[]")
@@ -190,7 +186,6 @@ def _check_orphan_claim_refs(topic_id: int) -> list[dict]:
                 all_fids.update(int_fids)
         if not all_fids:
             return []
-        # Batch query: find all active (non-superseded) fact IDs
         placeholders = ",".join("?" * len(all_fids))
         active_rows = conn.execute(
             f"SELECT id FROM Fact WHERE id IN ({placeholders}) AND superseded_by IS NULL",
@@ -211,8 +206,6 @@ def _check_orphan_claim_refs(topic_id: int) -> list[dict]:
 
 def _check_stale_pending(topic_id: int) -> list[dict]:
     with get_db() as conn:
-        # Per-subtopic max round: a pending entry is stale when its subtopic
-        # has advanced past its TTL, not when *any* subtopic has.
         rows = conn.execute(
             """SELECT lp.id FROM LedgerPending lp
                JOIN (
@@ -397,7 +390,6 @@ def _check_solver_claim_evidence(topic_id: int) -> list[dict]:
 def _filter_new_issues(issues: list[dict], topic_id: int | None = None) -> list[dict]:
     if not issues:
         return []
-    # Batch-fetch existing tracker rows (scoped to topic_id if available)
     tracker_map: dict[tuple, dict] = {}
     with get_db() as conn:
         if topic_id is not None:
@@ -439,9 +431,6 @@ def _filter_new_issues(issues: list[dict], topic_id: int | None = None) -> list[
     return filtered
 
 
-# ---------------------------------------------------------------------------
-# VIKI: Batch processing
-# ---------------------------------------------------------------------------
 
 
 def _chunks(lst, n):
@@ -449,9 +438,7 @@ def _chunks(lst, n):
         yield lst[i : i + n]
 
 
-# SQL-only handlers (no LLM, process directly)
 _SQL_HANDLERS = {}
-# LLM batch handlers (one call per batch)
 _BATCH_HANDLERS = {}
 
 
@@ -498,12 +485,10 @@ async def process_issues_background(topic_id: int, issues: list[dict]) -> None:
 
         is_daemon_channel.set(True)
 
-        # Group by issue_type
         by_type: dict[str, list[dict]] = defaultdict(list)
         for issue in issues:
             by_type[issue["issue_type"]].append(issue)
 
-        # SQL-only types: process immediately, no LLM
         for issue_type, handler in _SQL_HANDLERS.items():
             for issue in by_type.pop(issue_type, []):
                 try:
@@ -520,7 +505,6 @@ async def process_issues_background(topic_id: int, issues: list[dict]) -> None:
                     if issue.get("tracker_id"):
                         increment_viki_check(issue["tracker_id"])
 
-        # LLM types: batch by type, max BATCH_SIZE per chunk
         for issue_type, batch in by_type.items():
             handler = _BATCH_HANDLERS.get(issue_type)
             if not handler:
@@ -552,21 +536,16 @@ async def process_issues_background(topic_id: int, issues: list[dict]) -> None:
                         len(chunk),
                         exc,
                     )
-                    # Increment check_count for failed batch so we don't retry forever
                     for issue in chunk:
                         if issue.get("tracker_id"):
                             increment_viki_check(issue["tracker_id"])
 
-        # Cleanup: transition any issues that hit max_checks to wont_fix
         _auto_wont_fix_maxed(topic_id)
 
     except Exception as exc:
         logger.error("[VIKI] Background processing failed: %s", exc)
 
 
-# ---------------------------------------------------------------------------
-# SQL-only handlers (no LLM cost)
-# ---------------------------------------------------------------------------
 
 
 @_sql_handler("stale_pending")
@@ -672,7 +651,6 @@ def _handle_bad_ce_summary(issue: dict) -> str | None:
             stderr=row["stderr"] or "",
             stdout=row["stdout"] or "",
         )
-        # Also clean the hypothesis in DB if it contains code
         clean_hyp = _clean_hypothesis(row["hypothesis"])
         if clean_hyp != row["hypothesis"]:
             conn.execute(
@@ -747,15 +725,11 @@ def _handle_solver_claim_stale_evidence(issue: dict) -> str | None:
     return _quarantine_solver_claim_issue(issue, "solver_claim_stale_evidence")
 
 
-# ---------------------------------------------------------------------------
-# LLM batch handlers
-# ---------------------------------------------------------------------------
 
 
 @_batch_handler("missing_spo")
 async def _handle_batch_missing_spo(issues: list[dict]) -> list[dict]:
     """Batch S/P/O extraction for multiple facts in one LLM call."""
-    # Fetch all fact contents + source context in one query
     fact_data: dict[int, dict] = {}
     target_ids = [issue["target_id"] for issue in issues]
     if target_ids:
@@ -784,7 +758,6 @@ async def _handle_batch_missing_spo(issues: list[dict]) -> list[dict]:
             for i in issues
         ]
 
-    # Build batch prompt with source context
     fact_lines = []
     for idx, (fid, info) in enumerate(fact_data.items(), 1):
         line = f"{idx}. [F{fid}] {info['content']}"
@@ -819,13 +792,11 @@ async def _handle_batch_missing_spo(issues: list[dict]) -> list[dict]:
     if not isinstance(parsed, list):
         parsed = []
 
-    # Map results back — LLM may return "F283", "[F283]", or 283
     result_map = {}
     for item in parsed:
         if isinstance(item, dict) and item.get("fact_id") is not None:
             try:
                 raw_fid = str(item["fact_id"]).strip()
-                # Only strip F/f prefix (this handler deals with facts only)
                 if raw_fid.startswith(("F", "f")):
                     raw_fid = raw_fid[1:]
                 raw_fid = raw_fid.strip("[]# ")
@@ -875,7 +846,6 @@ async def _handle_batch_claim_conflicts(issues: list[dict]) -> list[dict]:
     results = []
     need_llm = []
 
-    # Batch-fetch all claim IDs referenced by issues
     all_claim_ids: set[int] = set()
     for issue in issues:
         if issue.get("source_id"):
@@ -933,7 +903,6 @@ async def _handle_batch_claim_conflicts(issues: list[dict]) -> list[dict]:
         a_facts = _count_active_support_facts(ca)
         b_facts = _count_active_support_facts(cb)
 
-        # Fast-track: clear winner
         if a_score - b_score >= 2 and a_facts >= b_facts:
             api.update_claim_superseded(target_id, source_id)
             results.append(
@@ -955,7 +924,6 @@ async def _handle_batch_claim_conflicts(issues: list[dict]) -> list[dict]:
         else:
             need_llm.append((issue, ca, cb))
 
-    # LLM batch for close calls
     if need_llm:
         lines = []
         for idx, (issue, ca, cb) in enumerate(need_llm, 1):
@@ -964,7 +932,6 @@ async def _handle_batch_claim_conflicts(issues: list[dict]) -> list[dict]:
                 f"   A: {ca['content']}\n"
                 f"   B: {cb['content']}"
             )
-            # Add support facts context
             for label, claim in [("A", ca), ("B", cb)]:
                 rationale = claim.get("rationale_short")
                 if rationale:
@@ -1037,7 +1004,6 @@ async def _handle_batch_ledger_stat_type(issues: list[dict]) -> list[dict]:
     results = []
     need_llm = []
 
-    # Rule-based inference — batch-fetch all ledger rows in one query
     target_ids = [issue["target_id"] for issue in issues]
     row_map: dict[int, dict] = {}
     if target_ids:
@@ -1082,7 +1048,6 @@ async def _handle_batch_ledger_stat_type(issues: list[dict]) -> list[dict]:
             else:
                 need_llm.append((issue, dict(row)))
 
-    # LLM batch for ambiguous cases
     if need_llm:
         lines = []
         for idx, (issue, row) in enumerate(need_llm, 1):
@@ -1139,9 +1104,6 @@ async def _handle_batch_ledger_stat_type(issues: list[dict]) -> list[dict]:
     return results
 
 
-# ---------------------------------------------------------------------------
-# Rule-based stat_type inference
-# ---------------------------------------------------------------------------
 
 _VALID_STAT_TYPES = {
     "point",
@@ -1181,28 +1143,21 @@ def _infer_stat_type_by_rule(row: dict) -> str | None:
     attr = row.get("attr_name", "")
     vmin = row.get("value_numeric_min")
 
-    # Negative values on metrics that should be 0-1 → likely delta (check BEFORE point attributes)
     if attr in ("F1 Score", "Accuracy") and vmin is not None and vmin < 0:
         return "delta"
 
-    # Known point-estimate attributes — always return 'point' regardless of numeric presence
     if attr in _POINT_ATTRIBUTES:
         return "point"
 
-    # Attribute name hints (only for non-point attributes)
     attr_lower = attr.lower()
     if "delta" in attr_lower or "gap" in attr_lower or "difference" in attr_lower:
         return "delta"
     if "ratio" in attr_lower:
         return "ratio"
-    # Note: "rate" check removed — "Learning Rate" is in _POINT_ATTRIBUTES and returns above
 
-    return None  # ambiguous, need LLM
+    return None
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 
 def _count_active_support_facts(claim: dict) -> int:

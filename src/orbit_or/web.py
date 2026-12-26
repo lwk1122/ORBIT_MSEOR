@@ -1730,9 +1730,6 @@ async def handle_list_topics(request):
     )
 
 
-# ---------------------------------------------------------------------------
-# Phase F.1: Topic creation + config endpoints
-# ---------------------------------------------------------------------------
 
 
 def _int_param(request, key: str) -> int:
@@ -1803,9 +1800,6 @@ async def handle_put_topic_config(request):
     return web.json_response({"ok": True})
 
 
-# ---------------------------------------------------------------------------
-# Phase F.2: HITL endpoints
-# ---------------------------------------------------------------------------
 
 
 async def handle_resume_topic(request):
@@ -1876,9 +1870,6 @@ async def handle_pause_status(request):
     )
 
 
-# ---------------------------------------------------------------------------
-# Phase F.3: Report endpoints
-# ---------------------------------------------------------------------------
 
 
 _report_tasks: dict[int, asyncio.Task] = {}
@@ -1902,7 +1893,6 @@ async def handle_trigger_report(request):
     topic = await asyncio.to_thread(api.get_topic, topic_id)
     if not topic:
         return web.json_response({"error": "Topic not found"}, status=404)
-    # Prevent duplicate concurrent generation
     existing = _report_tasks.get(topic_id)
     if existing and not existing.done():
         return web.json_response(
@@ -1921,7 +1911,6 @@ async def handle_get_report_json(request):
     raw = await asyncio.to_thread(api.get_report, topic_id)
     if not raw:
         return web.json_response({"error": "No report"}, status=404)
-    # Return raw JSON string directly to avoid redundant parse+serialize
     return web.Response(text=raw, content_type="application/json")
 
 
@@ -1960,9 +1949,6 @@ async def handle_get_report_markdown(request):
     return web.Response(text=md, content_type="text/markdown")
 
 
-# ---------------------------------------------------------------------------
-# Phase F.4: Knowledge Graph
-# ---------------------------------------------------------------------------
 
 
 def build_graph_data(topic_id: int) -> dict:
@@ -2052,7 +2038,6 @@ def build_graph_data(topic_id: int) -> dict:
                 }
             )
 
-    # Add derived_from edges for code evidence parent chains (review + grid)
     for ce in code_evidence:
         parent_id = ce.get("parent_evidence_id")
         if parent_id:
@@ -2278,9 +2263,6 @@ async def handle_graph_data(request):
     return web.json_response(data)
 
 
-# ---------------------------------------------------------------------------
-# Phase F.5: Queue endpoints
-# ---------------------------------------------------------------------------
 
 
 async def handle_queue_add(request):
@@ -2333,9 +2315,6 @@ async def handle_queue_reorder(request):
     return web.json_response({"ok": True})
 
 
-# ---------------------------------------------------------------------------
-# App setup
-# ---------------------------------------------------------------------------
 
 
 @web.middleware
@@ -2347,7 +2326,6 @@ async def csrf_middleware(request, handler):
         host = request.headers.get("Host", "")
         port = os.environ.get("ORBIT_WEB_PORT", "8080")
 
-        # Build allowed origins
         allowed_origins = set()
         if host:
             allowed_origins.add(f"http://{host}")
@@ -2361,14 +2339,12 @@ async def csrf_middleware(request, handler):
                     {"error": "Cross-origin request rejected"}, status=403
                 )
         elif referer:
-            # Fallback: check Referer when Origin is absent
             if not any(referer.startswith(o) for o in allowed_origins):
                 return web.json_response(
                     {"error": "Cross-origin request rejected (referer check)"},
                     status=403,
                 )
         else:
-            # Neither Origin nor Referer — reject unless it has X-Requested-With
             if not request.headers.get("X-Requested-With"):
                 return web.json_response(
                     {"error": "Missing Origin/Referer header"}, status=403
@@ -2382,11 +2358,9 @@ def create_app():
     app.router.add_get("/api/dashboard", dashboard)
     app.router.add_get("/api/health", health)
     app.router.add_get("/api/topics", handle_list_topics)
-    # F.1: Topic creation + config
     app.router.add_post("/api/topic/create", handle_create_topic)
     app.router.add_get("/api/topic/{id}/config", handle_get_topic_config)
     app.router.add_put("/api/topic/{id}/config", handle_put_topic_config)
-    # F.2: HITL
     app.router.add_post("/api/topic/{id}/resume", handle_resume_topic)
     app.router.add_post("/api/topic/{id}/inject", handle_inject_knowledge)
     app.router.add_get("/api/topic/{id}/pause_status", handle_pause_status)
@@ -2398,15 +2372,12 @@ def create_app():
     app.router.add_post("/api/topic/{id}/corpus/ingest", handle_ingest_corpus_document)
     app.router.add_post("/api/mse/component/{id}/review", handle_review_mse_component)
     app.router.add_post("/api/mse/diagnostic/{id}/status", handle_update_mse_diagnostic)
-    # F.3: Report
     app.router.add_post("/api/topic/{id}/report", handle_trigger_report)
     app.router.add_get("/api/topic/{id}/report", handle_get_report_json)
     app.router.add_get("/api/topic/{id}/report/html", handle_get_report_html)
     app.router.add_get("/api/topic/{id}/report/markdown", handle_get_report_markdown)
-    # F.4: Knowledge graph
     app.router.add_get("/graph", handle_graph_page)
     app.router.add_get("/api/graph/{topic_id}", handle_graph_data)
-    # F.5: Queue
     app.router.add_post("/api/queue/add", handle_queue_add)
     app.router.add_get("/api/queue", handle_queue_list)
     app.router.add_delete("/api/queue/{topic_id}", handle_queue_remove)

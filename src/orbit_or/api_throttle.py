@@ -33,7 +33,6 @@ async def _wait_with_jitter(base_seconds: float, jitter_min_seconds: float, jitt
     if delay > 0.0:
         await asyncio.sleep(delay)
 
-# Provider-specific throttles
 _minimax_throttle = GlobalThrottle(
     delay_seconds=0.0,
     jitter_min_seconds=0.0,

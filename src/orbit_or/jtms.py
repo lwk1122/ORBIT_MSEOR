@@ -99,7 +99,6 @@ def _get_domain_score_for_node(conn, node_id: int, node_type: str) -> float:
             else 0.5
         )
     elif node_type == "fact":
-        # For facts, look up derived_from edges to web_evidence, take max domain score
         rows = conn.execute(
             """SELECT we.source_domain FROM KnowledgeEdge ke
                JOIN WebEvidence we ON we.id = ke.source_id
@@ -190,10 +189,8 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
     changes: list[dict] = []
 
     with db.get_db() as conn:
-        # Track processed conflict pairs to avoid double-processing (A→B and B→A)
         processed_conflict_pairs: set[tuple[str, int, int]] = set()
 
-        # ---- Phase 1a: Resolve Ledger conflicts ----
         ledger_conflicts = conn.execute(
             """SELECT * FROM KnowledgeEdge
                WHERE topic_id = ? AND relation = 'conflicts_with'
@@ -217,7 +214,6 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
             ).fetchone()
             if not src_row or not tgt_row:
                 continue
-            # Skip if either is already retired or superseded
             if (src_row["review_status"] or "") in ("retired", "superseded"):
                 continue
             if (tgt_row["review_status"] or "") in ("retired", "superseded"):
@@ -228,7 +224,6 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
             diff = src_score - tgt_score
 
             if diff > 0.1:
-                # target (lower score) becomes contested
                 _set_ledger_status(conn, tgt_id, "contested", current_round)
                 changes.append(
                     {
@@ -239,7 +234,6 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
                     }
                 )
             elif diff < -0.1:
-                # source (lower score) becomes contested
                 _set_ledger_status(conn, src_id, "contested", current_round)
                 changes.append(
                     {
@@ -249,9 +243,7 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
                         "reason": "conflict_lower_score",
                     }
                 )
-            # else: tie (diff within 0.1), both stay as-is
 
-        # ---- Phase 1b: Resolve Fact conflicts ----
         fact_conflicts = conn.execute(
             """SELECT * FROM KnowledgeEdge
                WHERE topic_id = ? AND relation = 'conflicts_with'
@@ -305,7 +297,6 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
                     }
                 )
 
-        # Check facts whose supporting Ledger entries are all contested/retired
         active_facts = conn.execute(
             """SELECT id, review_status FROM Fact
                WHERE topic_id = ? AND (review_status IS NULL OR review_status NOT IN ('retired', 'superseded'))""",
@@ -314,7 +305,6 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
 
         for fact in active_facts:
             fact_id = fact["id"]
-            # Get all support edges pointing to this fact
             support_edges = conn.execute(
                 """SELECT source_id, source_type FROM KnowledgeEdge
                    WHERE topic_id = ? AND target_id = ? AND target_type = 'fact'
@@ -324,7 +314,7 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
             ).fetchall()
 
             if not support_edges:
-                continue  # No tracked support — don't contest (may have untracked provenance)
+                continue
 
             any_active_support = any(
                 _is_node_active(conn, e["source_id"], e["source_type"])
@@ -341,8 +331,6 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
                     }
                 )
 
-        # ---- Phase 1c: Recover contested Ledger entries ----
-        # Sort by domain_score descending so higher-scored entries recover first
         contested_ledgers = conn.execute(
             """SELECT id, domain_score FROM Ledger
                WHERE topic_id = ? AND review_status = 'contested'
@@ -355,7 +343,6 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
             if led_id in recovered_ledger_ids:
                 continue
             my_score = float(led["domain_score"] or 0.5)
-            # Check if any conflict counterpart is active AND has higher score
             conflict_edges = conn.execute(
                 """SELECT source_id, target_id FROM KnowledgeEdge
                    WHERE topic_id = ? AND relation = 'conflicts_with'
@@ -369,7 +356,6 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
                     ce["target_id"] if ce["source_id"] == led_id else ce["source_id"]
                 )
                 if other_id in recovered_ledger_ids:
-                    # Other side already recovered in this sweep — we're the loser
                     blocked = True
                     break
                 other_row = conn.execute(
@@ -380,8 +366,7 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
                     continue
                 other_status = other_row["review_status"] or ""
                 if other_status in ("retired", "superseded"):
-                    continue  # inactive, doesn't block
-                # Active or contested counterpart with higher score blocks recovery
+                    continue
                 other_score = float(other_row["domain_score"] or 0.5)
                 if other_score - my_score > 0.1:
                     blocked = True
@@ -401,13 +386,11 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
                     }
                 )
 
-        # ---- Phase 1d: Recover contested Facts ----
         contested_facts_raw = conn.execute(
             """SELECT id, review_status FROM Fact
                WHERE topic_id = ? AND review_status = 'contested'""",
             (topic_id,),
         ).fetchall()
-        # Sort by domain_score descending so higher-scored facts recover first
         contested_facts = sorted(
             contested_facts_raw,
             key=lambda f: _get_domain_score_for_node(conn, f["id"], "fact"),
@@ -429,7 +412,6 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
                 _is_node_active(conn, e["source_id"], e["source_type"])
                 for e in support_edges
             ):
-                # Check no active/recovered conflict winner with higher score
                 conflict_edges = conn.execute(
                     """SELECT source_id, target_id FROM KnowledgeEdge
                        WHERE topic_id = ? AND relation = 'conflicts_with'
@@ -445,7 +427,6 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
                         if ce["source_id"] == fact_id
                         else ce["source_id"]
                     )
-                    # If other side already recovered this sweep, we're the loser
                     if other_id in recovered_fact_ids:
                         blocked = True
                         break
@@ -456,7 +437,7 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
                         continue
                     other_status = other_row["review_status"] or ""
                     if other_status in ("retired", "superseded", "contested"):
-                        continue  # inactive or also contested, doesn't block
+                        continue
                     other_score = _get_domain_score_for_node(conn, other_id, "fact")
                     if other_score - my_score > 0.1:
                         blocked = True
@@ -476,9 +457,6 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
                         }
                     )
 
-        # ---- Phase 2: Retire stale contested nodes ----
-        # Run before claim cascade so newly retired facts are visible to Phase 3.
-        # Ledger entries
         stale_ledgers = conn.execute(
             """SELECT id FROM Ledger
                WHERE topic_id = ? AND review_status = 'contested'
@@ -500,7 +478,6 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
                 }
             )
 
-        # Facts
         stale_facts = conn.execute(
             """SELECT id FROM Fact
                WHERE topic_id = ? AND review_status = 'contested'
@@ -522,7 +499,6 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
                 }
             )
 
-        # Claims
         stale_claims = conn.execute(
             """SELECT id FROM Claim
                WHERE topic_id = ? AND status = 'contested'
@@ -544,7 +520,6 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
                 }
             )
 
-        # ---- Phase 3: Cascade to Claims ----
         active_claims = conn.execute(
             """SELECT id, status, contested_since_round FROM Claim
                WHERE topic_id = ? AND status NOT IN ('retired', 'superseded')
@@ -554,7 +529,6 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
 
         for claim in active_claims:
             claim_id = claim["id"]
-            # Get justification groups
             support_edges = conn.execute(
                 """SELECT * FROM KnowledgeEdge
                    WHERE topic_id = ? AND target_id = ? AND target_type = 'claim'
@@ -564,7 +538,7 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
             ).fetchall()
 
             if not support_edges:
-                continue  # No tracked justification — don't contest
+                continue
 
             any_valid = _any_valid_justification_group(conn, support_edges)
 
@@ -583,7 +557,6 @@ def jtms_sweep(topic_id: int, current_round: int) -> list[dict]:
                     }
                 )
 
-        # ---- Phase 4: Recover contested claims ----
         contested_claims = conn.execute(
             """SELECT id, status, contested_since_round FROM Claim
                WHERE topic_id = ? AND status = 'contested'

@@ -109,7 +109,6 @@ def test_render_html_report_escapes_xss():
     report["blog"] = "# <script>alert(1)</script>\n\nNormal text"
     html = render_html_report(report)
     assert "<script>alert(1)</script>" not in html
-    # nh3 strips dangerous tags entirely (not escaped)
     assert "alert(1)" not in html or "&lt;" in html
 
 

@@ -1,0 +1,16 @@
+﻿split,inferred_group,n,S,S_match,direct_on_S,all_match,all_direct
+All,remaining,1015,716,661,530,832,705
+All,case,74,74,74,40,74,40
+All,monitoring,89,89,89,89,89,89
+All,repair,30,30,30,30,30,30
+All,combined_other,193,193,193,159,193,159
+NL4OPT:test,remaining,245,245,224,218,224,218
+MAMO:easy_lp,remaining,527,244,243,205,414,376
+MAMO:easy_lp,case,6,6,6,4,6,4
+MAMO:easy_lp,monitoring,89,89,89,89,89,89
+MAMO:easy_lp,repair,30,30,30,30,30,30
+MAMO:easy_lp,combined_other,125,125,125,123,125,123
+MAMO:complex_lp,remaining,211,197,164,86,164,90
+IndustryOR:test,remaining,32,30,30,21,30,21
+IndustryOR:test,case,68,68,68,36,68,36
+IndustryOR:test,combined_other,68,68,68,36,68,36

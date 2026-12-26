@@ -155,7 +155,6 @@ def _build_registry() -> dict[str, AgentSpec]:
 
 AGENT_REGISTRY = _build_registry()
 
-# AR-4: Sparse communication — each deliberator sees only a subset of roles
 ROLE_VISIBILITY: dict[str, set[str] | None] = {
     "dreamer": {"dreamer", "scientist", "engineer", "skynet", "writer", "tron"},
     "scientist": {
@@ -187,7 +186,7 @@ ROLE_VISIBILITY: dict[str, set[str] | None] = {
         "tron",
     },
     "contrarian": {"contrarian", "critic", "scientist", "skynet", "writer", "tron"},
-    "dog": None,  # sees everything
+    "dog": None,
     "cat": None,
     "tron": None,
     "spectator": None,

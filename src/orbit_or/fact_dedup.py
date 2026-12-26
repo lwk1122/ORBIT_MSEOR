@@ -27,9 +27,6 @@ def _fact_provider(topic_id: int) -> str:
         logger.debug("[fact-dedup] Fact provider lookup failed: %s", exc)
         return "minimax"
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 
 def _l2_to_cosine(l2_dist: float) -> float:
@@ -87,9 +84,6 @@ OUTPUT FORMAT (JSON object):
 Return ONLY the JSON object, nothing else."""
 
 
-# ---------------------------------------------------------------------------
-# Fact dedup
-# ---------------------------------------------------------------------------
 
 
 async def check_fact_duplicate(
@@ -110,7 +104,6 @@ async def check_fact_duplicate(
     """
     candidates = _db.search_facts(topic_id, new_fact_embedding, top_k=top_k)
 
-    # Filter by cosine threshold
     similar: list[dict] = []
     for c in candidates:
         dist = c.get("distance")
@@ -122,10 +115,8 @@ async def check_fact_duplicate(
     if not similar:
         return ("INSERT", None)
 
-    # Build lookup by ID
     similar_by_id = {c["id"]: c for c in similar}
 
-    # Build dict for LLM judge
     existing_map = {f"M{c['id']}": c["content"] for c in similar}
     prompt = (
         f"existing = {json.dumps(existing_map, ensure_ascii=False)}\n"
@@ -149,12 +140,10 @@ async def check_fact_duplicate(
 
     resp = resp.strip()
 
-    # --- Try parsing as JSON ---
     parsed = None
     try:
         parsed = json.loads(resp)
     except json.JSONDecodeError:
-        # Try to extract JSON array from response
         match = re.search(r"\[.*?\]", resp)
         if match:
             try:
@@ -164,7 +153,6 @@ async def check_fact_duplicate(
         if parsed is None:
             parsed = _extract_json(resp)
 
-    # Handle dict response (UPDATE/CONTRADICTION)
     if isinstance(parsed, dict):
         action = str(parsed.get("action", "")).upper()
         key = str(parsed.get("key", ""))
@@ -175,7 +163,6 @@ async def check_fact_duplicate(
                 return (action, matched_id)
         return ("INSERT", None)
 
-    # Handle list response (DUPLICATE or INSERT)
     if isinstance(parsed, list):
         if not parsed:
             return ("INSERT", None)
@@ -194,9 +181,6 @@ async def check_fact_duplicate(
     return ("INSERT", None)
 
 
-# ---------------------------------------------------------------------------
-# Claim dedup
-# ---------------------------------------------------------------------------
 
 
 async def check_claim_duplicate(
@@ -216,7 +200,6 @@ async def check_claim_duplicate(
     ("RESTATEMENT", None)   – claim merely restates support facts
     ("CONTRADICTION", claim_id) – mutually exclusive claims
     """
-    # Fetch support fact texts for restatement detection
     if support_fact_texts is None and new_support_fact_ids:
         try:
             fact_rows = _db.get_facts_by_ids(topic_id, new_support_fact_ids[:5])
@@ -224,18 +207,15 @@ async def check_claim_duplicate(
         except Exception:
             support_fact_texts = []
 
-    # Use lexical search to find candidate claims (claims lack a vec table)
     claim_candidates = _db.search_claims_lexical(topic_id, new_claim_text, top_k=top_k)
 
     if not claim_candidates:
-        # Even without existing claims, check for restatement
         if support_fact_texts:
             return await _check_restatement_only(
                 topic_id, new_claim_text, support_fact_texts
             )
         return ("INSERT", None)
 
-    # Build dict for LLM judge
     existing_map = {}
     for c in claim_candidates:
         try:

@@ -18,38 +18,15 @@ from . import topic_config
 
 logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# i18n for report rendering
-# ---------------------------------------------------------------------------
 
-_I18N = {
-    "zh": {
-        "appendix": "附录：关键发现",
-        "warnings": "数据准确性警告",
-        "review": "审校意见",
-        "quality_label": "质量评估",
-        "confidence": "可信度",
-        "meta_prefix": "ORBIT 报告",
-    },
-    "en": {
-        "appendix": "Appendix: Key Findings",
-        "warnings": "Accuracy Warnings",
-        "review": "Review",
-        "quality_label": "Quality",
-        "confidence": "confidence",
-        "meta_prefix": "ORBIT Report",
-    },
+_LABELS = {
+    "appendix": "Appendix: Key Findings",
+    "warnings": "Accuracy Warnings",
+    "review": "Review",
+    "quality_label": "Quality",
+    "confidence": "confidence",
+    "meta_prefix": "ORBIT Report",
 }
-
-
-def _t(lang: str, key: str) -> str:
-    """Get translated string for the given language."""
-    return _I18N.get(lang, _I18N["en"]).get(key, _I18N["en"].get(key, key))
-
-
-# ---------------------------------------------------------------------------
-# Main entry point
-# ---------------------------------------------------------------------------
 
 
 async def generate_report(topic_id: int) -> dict[str, Any] | None:
@@ -97,7 +74,6 @@ async def generate_report(topic_id: int) -> dict[str, Any] | None:
 
         review = await _pass4_review(blog, dossier, lang_instruction, writer_provider)
 
-        # Pass 5: auto-fix if review says needs_revision
         review_applied = False
         if review and review.get("overall_quality") == "needs_revision":
             fixed_blog = await _pass5_autofix(
@@ -130,9 +106,6 @@ async def generate_report(topic_id: int) -> dict[str, Any] | None:
         return None
 
 
-# ---------------------------------------------------------------------------
-# Pass 1: Dossier
-# ---------------------------------------------------------------------------
 
 
 async def _pass1_dossier(
@@ -145,7 +118,7 @@ async def _pass1_dossier(
     web_evidence = api.get_web_evidence_for_topic(topic_id)
     code_evidence = api.get_code_evidence_for_topic(topic_id)
     ledger_entries = api.get_ledger_entries_with_names(topic_id)
-    _ = api.get_knowledge_edges(topic_id)  # available for future dossier enrichment
+    _ = api.get_knowledge_edges(topic_id)
 
     context_parts = [
         f"# Topic: {topic['summary']}",
@@ -223,9 +196,6 @@ Output strictly JSON with these fields:
         return None
 
 
-# ---------------------------------------------------------------------------
-# Pass 2: Outline
-# ---------------------------------------------------------------------------
 
 
 async def _pass2_outline(
@@ -270,9 +240,6 @@ Output strictly JSON:
         return None
 
 
-# ---------------------------------------------------------------------------
-# Pass 3: Blog
-# ---------------------------------------------------------------------------
 
 
 async def _pass3_blog(
@@ -307,9 +274,6 @@ Write the complete blog post. Use markdown formatting."""
     return result if result and result.strip() else None
 
 
-# ---------------------------------------------------------------------------
-# Pass 4: Review
-# ---------------------------------------------------------------------------
 
 
 async def _pass4_review(
@@ -362,9 +326,6 @@ Output strictly JSON:
         return None
 
 
-# ---------------------------------------------------------------------------
-# Pass 5: Auto-fix
-# ---------------------------------------------------------------------------
 
 
 async def _pass5_autofix(
@@ -407,9 +368,6 @@ Output the COMPLETE revised blog in markdown. No commentary, just the revised te
     return result if result and result.strip() else None
 
 
-# ---------------------------------------------------------------------------
-# HTML rendering
-# ---------------------------------------------------------------------------
 
 
 def _build_citation_map(topic_id: int) -> dict[str, str]:
@@ -452,10 +410,8 @@ def render_html_report(report: dict) -> str:
     if outline and outline.get("title_candidates"):
         title = outline["title_candidates"][0]
 
-    # Build citation tooltips from DB
     citation_map = _build_citation_map(topic_id) if topic_id else {}
 
-    # Render markdown → HTML using mistune, then sanitize with nh3
     import nh3
 
     _SAFE_TAGS = {
@@ -498,7 +454,6 @@ def render_html_report(report: dict) -> str:
     blog_html = mistune.html(blog) if blog else ""
     blog_html = nh3.clean(blog_html, tags=_SAFE_TAGS, attributes=_SAFE_ATTRS)
 
-    # Replace [F1], [C2], etc. with tooltip spans containing real content
     def _cite_repl(m):
         cid = f"{m.group(1)}{m.group(2)}"
         tip = _esc(citation_map.get(cid, cid))
@@ -506,7 +461,7 @@ def render_html_report(report: dict) -> str:
 
     blog_html = re.sub(r"\[(F|C|W|L|M|E)(\d+)\]", _cite_repl, blog_html)
 
-    conf_label = _t(lang, "confidence")
+    conf_label = _LABELS["confidence"]
     facts_html = ""
     for st in dossier.get("subtopics", []):
         facts_html += f"<li><strong>{_esc(st.get('name', ''))}</strong>: {_esc(st.get('key_finding', ''))} ({conf_label}: {_esc(st.get('confidence', '?'))})</li>\n"
@@ -520,7 +475,7 @@ def render_html_report(report: dict) -> str:
     review_html = ""
     if review:
         quality = review.get("overall_quality", "N/A")
-        quality_label = _t(lang, "quality_label")
+        quality_label = _LABELS["quality_label"]
         applied_note = " ✓" if review_applied else ""
         review_html = (
             f"<p><strong>{quality_label}:</strong> {_esc(quality)}{applied_note}</p>"
@@ -529,10 +484,10 @@ def render_html_report(report: dict) -> str:
             review_html += f'<p class="issue"><strong>[{_esc(issue.get("type", ""))}]</strong> {_esc(issue.get("location", ""))}: {_esc(issue.get("fix", ""))}</p>'
 
     html_lang = "zh" if lang == "zh" else "en"
-    meta_prefix = _t(lang, "meta_prefix")
-    appendix_title = _t(lang, "appendix")
-    warnings_title = _t(lang, "warnings")
-    review_title = _t(lang, "review")
+    meta_prefix = _LABELS["meta_prefix"]
+    appendix_title = _LABELS["appendix"]
+    warnings_title = _LABELS["warnings"]
+    review_title = _LABELS["review"]
 
     issue_count = len(review.get("issues_found", [])) if review else 0
     review_section = ""
@@ -600,19 +555,15 @@ def render_html_report(report: dict) -> str:
 </html>"""
 
 
-# ---------------------------------------------------------------------------
-# Markdown rendering
-# ---------------------------------------------------------------------------
 
 
 def render_markdown_report(report: dict) -> str:
     """Render clean markdown."""
-    lang = report.get("language", "en")
     blog = report.get("blog", "")
     dossier = report.get("dossier", {})
-    conf_label = _t(lang, "confidence")
-    appendix_title = _t(lang, "appendix")
-    warnings_title = _t(lang, "warnings")
+    conf_label = _LABELS["confidence"]
+    appendix_title = _LABELS["appendix"]
+    warnings_title = _LABELS["warnings"]
 
     parts = [blog, f"\n\n---\n\n## {appendix_title}\n"]
     for st in dossier.get("subtopics", []):
@@ -627,9 +578,6 @@ def render_markdown_report(report: dict) -> str:
     return "\n".join(parts)
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 
 def _esc(text) -> str:

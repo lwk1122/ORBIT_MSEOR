@@ -26,7 +26,6 @@ def setup_teardown():
         os.remove(db_path)
 
 
-# --- Schema tests ---
 
 
 def test_claim_new_columns_exist():
@@ -79,7 +78,6 @@ def test_message_has_formal_claim_column():
 def test_knowledge_edge_allows_refutes():
     """KnowledgeEdge CHECK constraint should now allow 'refutes' and 'qualifies'."""
     topic_id = api.create_topic("Test", "Detail")
-    # This should NOT raise IntegrityError after migration
     edge_id = api.insert_knowledge_edge(
         topic_id, 1, "fact", 2, "claim", "refutes", created_by="test"
     )
@@ -94,7 +92,6 @@ def test_knowledge_edge_allows_qualifies():
     assert edge_id is not None
 
 
-# --- insert_claim with new fields ---
 
 
 def test_insert_claim_with_v2_fields():
@@ -121,7 +118,6 @@ def test_insert_claim_with_v2_fields():
     assert row["evidence_strength"] == 6.0
 
 
-# --- Quality gates ---
 
 
 def test_gate_passes_valid_claim():
@@ -180,7 +176,6 @@ def test_gate_allows_vague_with_numbers():
             "evidence_strength": 5,
         }
     )
-    # "competitive" is near numbers, so it should pass
     assert result["passed"] is True
 
 
@@ -189,7 +184,7 @@ def test_gate_rejects_comparison_without_dataset():
         {
             "claim_type": "comparison",
             "conclusion": "MLP outperforms RF by a significant 0.05 margin",
-            "scope_tags": ["metric:f1"],  # no dataset: tag
+            "scope_tags": ["metric:f1"],
             "evidence_strength": 7,
         }
     )
@@ -314,7 +309,6 @@ def test_review_pending_formal_claim_candidates_deduplicates():
     assert len(api.get_claims(topic_id)) == 1
 
 
-# --- _normalize_message_contract extracts formal_claim ---
 
 
 def test_normalize_extracts_formal_claim():

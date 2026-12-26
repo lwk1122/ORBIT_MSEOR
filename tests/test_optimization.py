@@ -600,6 +600,37 @@ def test_parse_and_persist_lp_artifact():
     assert api.get_optimization_artifacts(problem_id)[0]["id"] == result["artifact_id"]
 
 
+def test_persist_lp_artifact_trims_llm_trailer_after_end():
+    topic_id = api.create_topic("LP trailer", "Trim LLM trailer after End.")
+    problem_id = api.insert_optimization_problem(
+        topic_id=topic_id,
+        title="LP",
+        source_text="Maximize x subject to x <= 1.",
+    )
+    content = (
+        "Maximize\n"
+        " obj: x\n"
+        "Subject To\n"
+        " c1: x <= 1\n"
+        "End\n"
+        "Variables\n"
+        " x continuous"
+    )
+
+    result = persist_lp_artifact(
+        topic_id=topic_id,
+        problem_id=problem_id,
+        content=content,
+    )
+
+    artifact = api.get_optimization_artifacts(problem_id)[0]
+    assert result["validation"]["status"] == "valid"
+    assert artifact["parser_status"] == "valid"
+    assert artifact["content"].endswith("End")
+    assert "Variables" not in artifact["content"]
+    assert "truncated_after_end" in artifact["parser_notes"]
+
+
 def test_lp_builder_infers_integer_domain_for_discrete_count_variables():
     generated = build_lp_artifact_from_components(
         [
@@ -2075,9 +2106,6 @@ async def test_extract_component_candidate_tournament_persists_best_candidate():
         for component in api.get_optimization_components(problem_id)
     } == {"decision_variable", "objective", "constraint"}
 
-
-<<<<<<< Updated upstream
-=======
 @pytest.mark.asyncio
 async def test_extract_component_candidate_tournament_single_call_persists_best_candidate():
     topic_id = api.create_topic("Tournament single call", "Minimize x subject to x >= 1.")
@@ -2154,7 +2182,6 @@ async def test_extract_component_candidate_tournament_single_call_persists_best_
     } == {"decision_variable", "objective", "constraint"}
 
 
->>>>>>> Stashed changes
 def test_classify_solver_failure():
     assert (
         classify_solver_failure("failed", stderr="model is infeasible")

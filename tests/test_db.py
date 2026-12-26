@@ -25,7 +25,6 @@ def _require_sqlite_vec():
 
 @pytest.fixture(autouse=True)
 def setup_teardown():
-    # Use a test database
     os.environ["TESTING"] = "1"
     db_path = get_db_path()
     if os.path.exists(db_path):
@@ -38,13 +37,11 @@ def setup_teardown():
 
 def test_db_schema_upgrades():
     with get_db() as conn:
-        # Check if Plan table exists
         cursor = conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='Plan'"
         )
         assert cursor.fetchone() is not None
 
-        # Check if Fact table exists
         cursor = conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='Fact'"
         )
@@ -94,7 +91,6 @@ def test_db_schema_upgrades():
             )
             assert cursor.fetchone() is not None
 
-        # Check Subtopic updates
         cursor = conn.execute("PRAGMA table_info(Subtopic)")
         columns = [row["name"] for row in cursor.fetchall()]
         assert "start_msg_id" in columns
@@ -157,7 +153,6 @@ def test_db_schema_upgrades():
         assert "repair_status" in columns
         assert "component_fingerprints_json" in columns
 
-        # Check vector tables when optional sqlite-vec support is available.
         if db_module._sqlite_vec_available:
             cursor = conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='vec_facts'"
@@ -291,7 +286,6 @@ def test_api_evidence_insert_and_query():
 def test_sqlite_vec_extension():
     _require_sqlite_vec()
     with get_db() as conn:
-        # Check if vec_version function exists (part of sqlite-vec)
         cursor = conn.execute("SELECT vec_version()")
         version = cursor.fetchone()[0]
         assert version is not None
@@ -300,13 +294,11 @@ def test_sqlite_vec_extension():
 
 def test_fact_insertion():
     with get_db() as conn:
-        # Insert Topic
         cursor = conn.execute(
             "INSERT INTO Topic (summary, detail) VALUES ('Test Topic', 'Test Detail')"
         )
         topic_id = cursor.lastrowid
 
-        # Insert Fact
         cursor = conn.execute(
             "INSERT INTO Fact (topic_id, content, source) VALUES (?, ?, ?)",
             (topic_id, "Test Fact Content", "Writer Verification"),
@@ -314,7 +306,6 @@ def test_fact_insertion():
         fact_id = cursor.lastrowid
         assert fact_id is not None
 
-        # Verify Fact
         cursor = conn.execute("SELECT * FROM Fact WHERE id = ?", (fact_id,))
         fact = cursor.fetchone()
         assert fact["content"] == "Test Fact Content"
@@ -323,13 +314,11 @@ def test_fact_insertion():
 
 def test_plan_insertion():
     with get_db() as conn:
-        # Insert Topic
         cursor = conn.execute(
             "INSERT INTO Topic (summary, detail) VALUES ('Test Topic', 'Test Detail')"
         )
         topic_id = cursor.lastrowid
 
-        # Insert Plan
         cursor = conn.execute(
             "INSERT INTO Plan (topic_id, content) VALUES (?, ?)",
             (topic_id, "Test Plan Content"),
@@ -341,7 +330,6 @@ def test_plan_insertion():
 def test_vector_search():
     _require_sqlite_vec()
     with get_db() as conn:
-        # 1. Insert Topic
         cursor = conn.execute(
             "INSERT INTO Topic (summary, detail) VALUES ('Test Topic', 'Test Detail')"
         )
@@ -351,7 +339,6 @@ def test_vector_search():
         )
         other_topic_id = cursor.lastrowid
 
-    # 2. Insert facts with embeddings
     emb1 = [0.1] * 768
     emb2 = [0.9] * 768
     emb3 = [0.11] * 768
@@ -365,8 +352,7 @@ def test_vector_search():
     assert fact1_id is not None
     assert fact2_id is not None
 
-    # 3. Search for facts
-    query_emb = [0.11] * 768  # Close to emb1
+    query_emb = [0.11] * 768
     results = search_facts(topic_id, query_emb, top_k=1)
 
     assert len(results) == 1

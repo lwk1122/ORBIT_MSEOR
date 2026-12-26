@@ -14,9 +14,6 @@ from orbit_or.server import (
 )
 
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture()
@@ -81,9 +78,6 @@ def _patch_past_circuit_breaker():
     ]
 
 
-# ---------------------------------------------------------------------------
-# 1. count_facts — subtopic scope (real DB)
-# ---------------------------------------------------------------------------
 
 
 def test_count_facts_subtopic_scope(fresh_db):
@@ -101,9 +95,6 @@ def test_count_facts_subtopic_scope(fresh_db):
     assert api.count_facts(tid) == 5
 
 
-# ---------------------------------------------------------------------------
-# 2. Circuit breaker fires when stale for 2 rounds
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -118,9 +109,6 @@ async def test_circuit_breaker_fires_stale_2_rounds():
     assert result["close_reason"] == "cognitive_yield_exhausted"
 
 
-# ---------------------------------------------------------------------------
-# 3. Circuit breaker yields to gap search
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -141,9 +129,6 @@ async def test_circuit_breaker_yields_to_gap_search():
     assert result.get("close_reason") != "cognitive_yield_exhausted"
 
 
-# ---------------------------------------------------------------------------
-# 4. Circuit breaker does not fire before round 4
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -164,9 +149,6 @@ async def test_circuit_breaker_not_before_round_4():
     assert result.get("close_reason") != "cognitive_yield_exhausted"
 
 
-# ---------------------------------------------------------------------------
-# 5. Circuit breaker does not fire when facts are growing
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -187,9 +169,6 @@ async def test_circuit_breaker_not_when_facts_growing():
     assert result.get("close_reason") != "cognitive_yield_exhausted"
 
 
-# ---------------------------------------------------------------------------
-# 6. Circuit breaker fires with zero facts at round 5
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -204,9 +183,6 @@ async def test_circuit_breaker_zero_facts_round_5():
     assert result["close_reason"] == "cognitive_yield_exhausted"
 
 
-# ---------------------------------------------------------------------------
-# 7. Fact counter shift — counters slide correctly in return dict
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio

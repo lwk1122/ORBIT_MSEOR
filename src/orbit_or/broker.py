@@ -204,7 +204,6 @@ async def _lookup_cached_web_rows(query: str, *, topic_id: int) -> list[dict]:
     if topic_id <= 0:
         return []
 
-    # WE-1: Semantic query cache lookup (before FTS5)
     try:
         from .embedding import aget_embedding as _aget_emb
 
@@ -276,7 +275,6 @@ async def _lookup_cached_web_rows(query: str, *, topic_id: int) -> list[dict]:
 
 _YES_NO_RE = re.compile(r"\b(YES|NO)\b")
 
-# Rate-limit cache rejections: (topic_id, query_prefix) -> (count, first_rejection_time)
 _cache_rejection_log: dict[tuple[int, str], tuple[int, float]] = {}
 _MAX_CACHE_REJECTIONS = 3
 _REJECTION_WINDOW_SECS = 300
@@ -318,7 +316,7 @@ async def _validate_cache_with_agent(
         return True
     except Exception as exc:
         logger.warning("[Broker] Cache validation failed: %s, using cache", exc)
-        return True  # safe default: use cache on failure
+        return True
 
 
 def _cache_rejection_allowed(topic_id: int, query: str) -> bool:
@@ -381,7 +379,7 @@ def _persist_web_search_rows(
             role,
         )
         if web_id is None:
-            continue  # WE-4: low-value domain filtered
+            continue
         stored_rows.append(
             {
                 "id": web_id,
@@ -450,7 +448,6 @@ async def get_or_collect_search_evidence_item(
     )
 
     if stored_rows:
-        # WE-1: Cache query embedding for future semantic lookups
         try:
             result_ids = [int(r["id"]) for r in stored_rows if r.get("id") is not None]
             if result_ids and topic_id > 0:

@@ -38,9 +38,7 @@ DEFAULT_TIMEOUT = SMOKE_TIMEOUT
 MAX_SMOKE_FIX_ATTEMPTS = 10
 MAX_FULL_FIX_ATTEMPTS = 3
 MAX_GRID_SMOKE_FIX_ATTEMPTS = 3
-# Grid full fix: 1 attempt via _fix_code → _run_code_phase(max_fix_attempts=0) in run_code_evidence_grid
 ENVIRONMENT_DESCRIPTION_PATH = "/opt/orbit/ENVIRONMENT.md"
-# Must match the UID set by `useradd -u 1000` in sandbox/Dockerfile
 _SANDBOX_UID = 1000
 
 ALLOWED_IMPORTS = frozenset(
@@ -75,8 +73,7 @@ CODE_FOLLOWUP_TURN = "code_followup"
 
 CALC_TIMEOUT = 10
 
-# Mutable set: extended at runtime when per-topic sandbox packages are installed
-_extra_allowed_imports: dict[int, set[str]] = {}  # per-topic extras keyed by topic_id
+_extra_allowed_imports: dict[int, set[str]] = {}
 
 
 def get_allowed_imports(topic_id: int | None = None) -> frozenset[str]:
@@ -88,7 +85,6 @@ def get_allowed_imports(topic_id: int | None = None) -> frozenset[str]:
     if topic_id is not None:
         extras = _extra_allowed_imports.get(topic_id, set())
     else:
-        # No topic_id provided — include all extras to avoid false rejections
         extras: set[str] = set()
         for s in _extra_allowed_imports.values():
             extras |= s
@@ -107,18 +103,14 @@ _SAFE_PKG_RE = re.compile(
     r"^[a-zA-Z0-9_][a-zA-Z0-9._\-]*(?:\[[a-zA-Z0-9_,\- ]*\])?(?:[<>=!~]+[a-zA-Z0-9._\-*]+)?$"
 )
 
-# Hardcoded allowlist — only these packages can be pip-installed in the sandbox.
-# Prevents LLM-suggested typosquatting or malicious packages.
 _ALLOWED_PIP_PACKAGES = frozenset(
     {
-        # Base sandbox packages (safe to re-install/upgrade)
         "numpy",
         "scipy",
         "pandas",
         "scikit-learn",
         "torch",
         "sympy",
-        # Allowed extras
         "xgboost",
         "lightgbm",
         "catboost",
@@ -154,7 +146,6 @@ def rebuild_sandbox_with_packages(topic_id: int, extra_packages: list[str]) -> b
 
     import tempfile
 
-    # Validate package names against allowlist and regex
     for pkg in extra_packages:
         base_name = re.split(r"[<>=!~\[]", pkg)[0].strip().lower()
         if base_name not in _ALLOWED_PIP_PACKAGES:
@@ -192,7 +183,6 @@ def rebuild_sandbox_with_packages(topic_id: int, extra_packages: list[str]) -> b
         )
         return False
 
-    # Stop old container, start new one
     try:
         subprocess.run(
             ["docker", "rm", "-f", CONTAINER_NAME],
@@ -237,7 +227,6 @@ def rebuild_sandbox_with_packages(topic_id: int, extra_packages: list[str]) -> b
         )
         return False
 
-    # Set per-topic extras
     topic_extras: set[str] = set()
     for pkg in extra_packages:
         base_name = pkg.split("=")[0].split("[")[0].strip().replace("-", "_").lower()
@@ -253,7 +242,7 @@ def rebuild_sandbox_with_packages(topic_id: int, extra_packages: list[str]) -> b
 
 
 MAX_REVIEW_COUNT = (
-    2  # After 2 clean reviews, refuse further CODE_REVIEW on this evidence
+    2
 )
 
 ROLE_CODE_HINTS: dict[str, str] = {
@@ -281,11 +270,10 @@ ROLE_CODE_HINTS: dict[str, str] = {
 
 BLOCKED_PATTERNS = [
     re.compile(r"\bsubprocess\b"),
-    re.compile(r"\bos\."),  # block all os.* attribute access
-    re.compile(r"\bio\.open\s*\("),  # block io.open() bypass of open() validation
+    re.compile(r"\bos\."),
+    re.compile(r"\bio\.open\s*\("),
     re.compile(r"\b__import__\b"),
     re.compile(r"\bimportlib\b"),
-    # Block builtins that enable dynamic code execution / introspection
     re.compile(r"(?<!\.)\beval\s*\("),
     re.compile(r"(?<!\.)\bexec\s*\("),
     re.compile(r"(?<!\.)\bgetattr\s*\("),
@@ -296,9 +284,7 @@ BLOCKED_PATTERNS = [
     re.compile(r"\bglobals\s*\("),
     re.compile(r"\bvars\s*\("),
     re.compile(r"\bbreakpoint\s*\("),
-    # Block compile() but allow re.compile()
     re.compile(r"(?<!\w\.)(?<!re\.)\bcompile\s*\("),
-    # Block class hierarchy / introspection escape chains
     re.compile(r"__subclasses__"),
     re.compile(r"__bases__"),
     re.compile(r"__mro__"),
@@ -310,9 +296,6 @@ BLOCKED_PATTERNS = [
     re.compile(r"f_globals"),
     re.compile(r"f_builtins"),
     re.compile(r"f_locals"),
-    # File / network / dangerous modules
-    # open() is allowed only for /workspace/output/ — checked separately in validate_source
-    # re.compile(r"\bopen\s*\("),  # removed: sandbox is isolated, open() validated below
     re.compile(r"\bshutil\b"),
     re.compile(r"\bsocket\b"),
     re.compile(r"\brequests\b"),
@@ -320,35 +303,26 @@ BLOCKED_PATTERNS = [
     re.compile(r"\burllib\b"),
     re.compile(r"\bctypes\b"),
     re.compile(r"\bpickle\b"),
-    # Block sys.modules and sys.path manipulation
     re.compile(r"\bsys\.modules\b"),
     re.compile(r"\bsys\.path\b"),
-    # Block sys functions that enable DoS or introspection
-    # sys.exit() is harmless in sandbox (container process exits) — allowed
     re.compile(r"\bsys\.setrecursionlimit\s*\("),
     re.compile(r"\bsys\.settrace\s*\("),
     re.compile(r"\bsys\.setprofile\s*\("),
     re.compile(r"\bsys\.stdin\b"),
-    # Block locals() — in module scope it returns globals, giving __builtins__ access
     re.compile(r"\blocals\s*\("),
-    # Block pathlib file I/O — bypasses the open() check entirely
     re.compile(r"\.read_text\s*\("),
     re.compile(r"\.read_bytes\s*\("),
     re.compile(r"\.write_text\s*\("),
     re.compile(r"\.write_bytes\s*\("),
-    # Block open() aliasing — prevents `o = open; o(path)` bypass
     re.compile(r"=\s*open\b(?!\s*\()"),
-    # Block open as function argument — prevents `map(open, [...])`, `[open][0](...)`
     re.compile(r"(?:map|filter|sorted|reduce|apply)\s*\(\s*open\b"),
     re.compile(r"\[\s*open\s*\]"),
 ]
 
-# open() validation patterns (module-level for performance)
 _SAFE_OPEN_RE = re.compile(r"""\bopen\s*\(\s*f?['"](?:/workspace/output/|/tmp/)""")
 _ANY_OPEN_RE = re.compile(r"""\bopen\s*\(""")
 _PATH_TRAVERSAL_RE = re.compile(r"""\bopen\s*\(.*\.\.""")
 
-# Concurrency guard: limit parallel sandbox executions
 _SANDBOX_SEMAPHORE = asyncio.Semaphore(2)
 
 RESULTS_EPILOGUE = """
@@ -361,7 +335,6 @@ except Exception:
     pass
 """
 
-# Environment variables injected into docker exec for clean runtime
 _SANDBOX_ENV = [
     "-e",
     "MPLCONFIGDIR=/tmp",
@@ -369,16 +342,11 @@ _SANDBOX_ENV = [
     "PYTHONDONTWRITEBYTECODE=1",
 ]
 
-# Where to store extracted images on the host (inside project)
 _HOST_OUTPUT_DIR = Path(__file__).parent / ".." / ".." / "sandbox_output"
 
-# Minimum meaningful source length (chars) — guards against empty LLM output
 _MIN_SOURCE_LEN = 10
 
 
-# ---------------------------------------------------------------------------
-# Dataclasses
-# ---------------------------------------------------------------------------
 
 
 @dataclass
@@ -415,9 +383,6 @@ class PhaseRunResult:
     attempts: int
 
 
-# ---------------------------------------------------------------------------
-# Validation helpers adapted from an earlier experiment runner.
-# ---------------------------------------------------------------------------
 
 
 def validate_source(source: str) -> tuple[bool, str]:
@@ -437,7 +402,6 @@ def validate_source(source: str) -> tuple[bool, str]:
         if match:
             return False, f"Blocked pattern detected: {match.group()}"
 
-    # Validate open() calls: only /workspace/output/ and /tmp/ paths allowed
     for line_no, line in enumerate(lines, 1):
         code_part = line.split("#")[0]
         if _ANY_OPEN_RE.search(code_part):
@@ -517,9 +481,6 @@ async def _get_sandbox_environment_description() -> str:
     return await asyncio.to_thread(_load_sandbox_environment_description)
 
 
-# ---------------------------------------------------------------------------
-# Sandbox execution helpers adapted from an earlier experiment runner.
-# ---------------------------------------------------------------------------
 
 
 def _inject_results_epilogue(source: str) -> str:
@@ -542,7 +503,6 @@ def is_sandbox_ready() -> bool:
     if not shutil.which("docker"):
         return False
     try:
-        # Check that the image exists
         result = subprocess.run(
             ["docker", "image", "inspect", IMAGE_NAME],
             capture_output=True,
@@ -550,7 +510,6 @@ def is_sandbox_ready() -> bool:
         )
         if result.returncode != 0:
             return False
-        # Check that the container is actually running (not just exists/exited)
         result = subprocess.run(
             ["docker", "inspect", "-f", "{{.State.Running}}", CONTAINER_NAME],
             capture_output=True,
@@ -569,7 +528,6 @@ def ensure_sandbox() -> bool:
         logger.warning("[CodeSandbox] Dockerfile not found at %s", dockerfile)
         return False
 
-    # Always build so Dockerfile changes are picked up on normal server startup.
     try:
         subprocess.run(
             ["docker", "build", "-t", IMAGE_NAME, str(sandbox_dir)],
@@ -580,7 +538,6 @@ def ensure_sandbox() -> bool:
         logger.error("[CodeSandbox] Failed to build sandbox image: %s", exc)
         return False
 
-    # Recreate container so the running sandbox matches the latest image.
     try:
         result = subprocess.run(
             ["docker", "inspect", CONTAINER_NAME],
@@ -653,7 +610,6 @@ async def _execute_in_sandbox_inner(
             success=False,
         )
 
-    # Clean output dir before each run to avoid stale images
     clean_proc = await asyncio.create_subprocess_exec(
         "docker",
         "exec",
@@ -694,7 +650,6 @@ async def _execute_in_sandbox_inner(
             )
         except asyncio.TimeoutError:
             proc.kill()
-            # Drain buffered stdout so partial grid results can be salvaged
             partial_stdout = ""
             partial_stderr = "Execution timed out"
             try:
@@ -721,7 +676,6 @@ async def _execute_in_sandbox_inner(
         exit_code = proc.returncode
         results_json = _parse_results_json(stdout)
 
-        # Extract output images from container (if any were generated)
         output_images = await _extract_output_images()
 
         return ExperimentResult(
@@ -747,7 +701,6 @@ async def _extract_output_images() -> list[str]:
     Does NOT trust RESULTS_JSON paths — lists the fixed output directory
     directly to prevent path traversal.
     """
-    # List actual files in the sandboxed output dir
     try:
         proc = await asyncio.create_subprocess_exec(
             "docker",
@@ -780,8 +733,7 @@ async def _extract_output_images() -> list[str]:
 
     _HOST_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     extracted: list[str] = []
-    for cpath in container_files[:5]:  # cap at 5 images
-        # Extra safety: must be under /workspace/output/ with a simple filename
+    for cpath in container_files[:5]:
         fname = Path(cpath).name
         if not fname.endswith(".png") or "/" in fname or ".." in fname:
             continue
@@ -814,7 +766,7 @@ async def analyze_output_images(images: list[str], hypothesis: str) -> str:
     try:
         from .minimax_client import query_minimax_understand_image
 
-        for img_path in images[:3]:  # cap at 3
+        for img_path in images[:3]:
             desc = await query_minimax_understand_image(
                 prompt=f"Describe this chart concisely. Does it support or refute the hypothesis: {hypothesis}",
                 image_source=img_path,
@@ -830,21 +782,16 @@ async def analyze_output_images(images: list[str], hypothesis: str) -> str:
     return "\n".join(descriptions)
 
 
-# ---------------------------------------------------------------------------
-# Tier 1: Calculator — no LLM, inline result
-# ---------------------------------------------------------------------------
 
-# Safe AST node types for Tier 1 calculator expressions.
-# Only arithmetic, comparisons, basic data structures, and whitelisted function calls.
 _CALC_SAFE_NODES: frozenset[type] = frozenset(
     {
         ast.Expression,
-        ast.Constant,  # literals
+        ast.Constant,
         ast.UnaryOp,
         ast.UAdd,
         ast.USub,
         ast.Not,
-        ast.Invert,  # unary ops (incl ~)
+        ast.Invert,
         ast.BinOp,
         ast.Add,
         ast.Sub,
@@ -860,7 +807,7 @@ _CALC_SAFE_NODES: frozenset[type] = frozenset(
         ast.BitAnd,
         ast.BoolOp,
         ast.And,
-        ast.Or,  # boolean ops
+        ast.Or,
         ast.Compare,
         ast.Eq,
         ast.NotEq,
@@ -868,20 +815,18 @@ _CALC_SAFE_NODES: frozenset[type] = frozenset(
         ast.LtE,
         ast.Gt,
         ast.GtE,
-        ast.IfExp,  # ternary
+        ast.IfExp,
         ast.Tuple,
-        ast.List,  # containers (no Dict to avoid {}.keys() chains)
-        ast.Load,  # context
-        ast.keyword,  # keyword arguments in function calls (e.g., round(3.14, ndigits=2))
+        ast.List,
+        ast.Load,
+        ast.keyword,
     }
 )
-# Add deprecated ast.Num/ast.Str if present (Python <3.12 compat)
 for _compat_name in ("Num", "Str"):
     _compat_cls = getattr(ast, _compat_name, None)
     if _compat_cls is not None:
         _CALC_SAFE_NODES = _CALC_SAFE_NODES | {_compat_cls}
 
-# Functions allowed in calc expressions (no side effects, pure math).
 _CALC_SAFE_CALLS = frozenset(
     {
         "abs",
@@ -902,7 +847,7 @@ _CALC_SAFE_CALLS = frozenset(
         "math.exp",
         "math.sin",
         "math.cos",
-        "math.tan",  # math.pi/math.e are attrs, covered by Attribute branch
+        "math.tan",
         "math.ceil",
         "math.floor",
         "math.factorial",
@@ -941,7 +886,6 @@ def validate_calc_expression(expression: str) -> tuple[bool, str]:
     if len(expr) > 500:
         return False, "Expression too long (max 500 chars)"
 
-    # Auto-fix common LLM math notation: ^ for exponentiation
     if "^" in expr:
         expr = expr.replace("^", "**")
 
@@ -953,20 +897,16 @@ def validate_calc_expression(expression: str) -> tuple[bool, str]:
     for node in ast.walk(tree):
         node_type = type(node)
 
-        # Allow safe node types
         if node_type in _CALC_SAFE_NODES:
             continue
 
-        # Allow Name nodes for module refs and safe builtin function names
         if node_type is ast.Name:
             if node.id in ("math", "statistics", "True", "False", "None"):
                 continue
-            # Allow names that are safe callable builtins (they appear as Call.func too)
             if node.id in _CALC_SAFE_CALLS:
                 continue
             return False, f"Variable not allowed in calc: {node.id}"
 
-        # Allow Attribute access for module.func patterns
         if node_type is ast.Attribute:
             if isinstance(node.value, ast.Name) and node.value.id in (
                 "math",
@@ -975,7 +915,6 @@ def validate_calc_expression(expression: str) -> tuple[bool, str]:
                 continue
             return False, f"Attribute access not allowed in calc: {ast.dump(node)}"
 
-        # Allow Call but only for whitelisted functions
         if node_type is ast.Call:
             func = node.func
             if isinstance(func, ast.Name) and func.id in _CALC_SAFE_CALLS:
@@ -986,7 +925,6 @@ def validate_calc_expression(expression: str) -> tuple[bool, str]:
                     continue
             return False, f"Function call not allowed in calc: {ast.dump(func)}"
 
-        # Allow starred in function args (e.g., max(*[1,2,3]))
         if node_type is ast.Starred:
             continue
 
@@ -1007,7 +945,6 @@ async def run_calc(
     No LLM call, no fix loop, no self-review, no FactCandidate.
     Uses AST whitelist validation — only safe arithmetic and whitelisted functions.
     """
-    # AST-level validation: only allow safe expression nodes
     valid, reason = validate_calc_expression(expression)
     if not valid:
         rendered = _render_code_evidence(
@@ -1030,7 +967,6 @@ async def run_calc(
             rendered_results=rendered,
         )
 
-    # Auto-inject imports for whitelisted modules used in the expression
     imports: list[str] = []
     if "math." in expression or expression.strip().startswith("math"):
         imports.append("import math")
@@ -1061,7 +997,6 @@ async def run_calc(
 
     result = await _execute_in_sandbox(source, timeout=CALC_TIMEOUT)
 
-    # Strip the RESULTS_EPILOGUE marker from calc stdout
     calc_stdout = result.stdout
     marker = "__RESULTS_JSON__="
     marker_idx = calc_stdout.find(marker)
@@ -1092,9 +1027,6 @@ async def run_calc(
     )
 
 
-# ---------------------------------------------------------------------------
-# Code generation and fixing via LLM
-# ---------------------------------------------------------------------------
 
 
 async def _plan_experiment(
@@ -1220,14 +1152,10 @@ async def _fix_code(
     provider: str = "minimax",
 ) -> str:
     """Ask LLM to fix code based on error output."""
-    # Pass specific validation errors to the LLM so it can fix them precisely.
-    # Only hide blocked-pattern regex details to avoid teaching the LLM what
-    # patterns are checked; keep import-related errors verbatim.
     safe_stderr = stderr[:2000]
     if "Blocked pattern detected:" in safe_stderr:
         safe_stderr = "Source code failed security validation. Use only standard math/data operations."
     elif "Validation error:" in safe_stderr:
-        # Keep the precise error (e.g. "Import not in allowlist: warnings")
         pass
     env_desc = await _get_sandbox_environment_description()
     phase_note = ""
@@ -1282,7 +1210,6 @@ def _review_smoke_output(stdout: str, source: str) -> tuple[bool, str]:
     """Check smoke output format: must have CONCLUSION section and not be empty."""
     if not stdout or not stdout.strip():
         return False, "Smoke produced no stdout output"
-    # Check for CONCLUSION section (case-insensitive)
     if "CONCLUSION" not in stdout.upper():
         return False, (
             "Missing CONCLUSION section in output. The script MUST print a "
@@ -1335,7 +1262,6 @@ async def _review_code_logic(
             return True, ""
         return False, parsed.get("issue", "Code logic issue detected")
     except Exception:
-        # On failure, assume sound — don't block the pipeline
         return True, ""
 
 
@@ -1348,7 +1274,6 @@ def _classify_failure(
     'experiment code was broken' from 'hypothesis was disproved'.
     """
     stderr_lower = (stderr or "").lower()
-    # Check timeout FIRST — timeout also sets exit_code=-1
     if "timed out" in stderr_lower or "timeout" in stderr_lower:
         if is_grid:
             return "TIMEOUT_GRID (grid experiment exceeded 1200s — check partial results in stdout, do NOT blindly retry)"
@@ -1382,25 +1307,19 @@ def _clean_hypothesis(raw: str) -> str:
     """
     if not raw:
         return raw
-    # If hypothesis contains code indicators, take everything before the code starts
     if _CODE_POLLUTION_RE.search(raw):
-        # Try splitting on common separators
         for sep in (" — ", " -- ", "\n#", "\nimport ", "\nfrom ", "\ndef ", "\nclass "):
             idx = raw.find(sep)
             if idx > 0:
                 raw = raw[:idx].strip()
                 break
         else:
-            # No separator found — first line is likely code itself
             first_line = raw.split("\n")[0].strip()
             if _CODE_POLLUTION_RE.match(first_line):
-                # Entire hypothesis is code — no recoverable name
                 return "Unnamed experiment (CE)"
             raw = first_line
-    # If still contains code after cleanup, fall back
     if _CODE_POLLUTION_RE.match(raw):
         return "Unnamed experiment (CE)"
-    # Strip trailing separators
     return raw.rstrip(" —-")
 
 
@@ -1411,13 +1330,11 @@ def _extract_conclusion(stdout: str) -> str:
     upper = stdout.upper()
     idx = upper.find("CONCLUSION")
     if idx < 0:
-        # Try HYPOTHESIS VERDICT
         idx = upper.find("HYPOTHESIS VERDICT")
     if idx < 0:
         return ""
     rest = stdout[idx:]
     lines = rest.split("\n")
-    # Check if conclusion text is on the same line as the header (e.g. "CONCLUSION: text")
     header = lines[0]
     for prefix in ("CONCLUSION:", "CONCLUSION -", "HYPOTHESIS VERDICT:"):
         if prefix in header.upper():
@@ -1425,7 +1342,6 @@ def _extract_conclusion(stdout: str) -> str:
             if after and len(after) > 10:
                 return after
             break
-    # Otherwise scan subsequent lines
     for line in lines[1:]:
         stripped = line.strip().strip("=-")
         if stripped and len(stripped) > 10:
@@ -1462,7 +1378,6 @@ def _build_summary(
     else:
         is_grid = phase in ("grid", "grid_smoke") if phase else False
         category = _classify_failure(exit_code, stderr, stdout, is_grid=is_grid)
-        # Extract just the category name, not the full description
         cat_short = category.split("(")[0].strip()
         parts.append(f"Failure: {cat_short}")
 
@@ -1545,7 +1460,6 @@ async def _run_code_phase(
                 attempts=attempts,
             )
 
-        # Map phase to sandbox mode — grid_smoke runs as "smoke" in the script
         sandbox_mode = "smoke" if phase == "grid_smoke" else phase
         result = await _execute_in_sandbox(
             current_source, timeout=timeout, mode=sandbox_mode
@@ -1621,9 +1535,6 @@ async def _run_code_phase(
         )
 
 
-# ---------------------------------------------------------------------------
-# Main entry point: generate → run → fix loop
-# ---------------------------------------------------------------------------
 
 
 async def run_code_evidence(
@@ -1645,21 +1556,18 @@ async def run_code_evidence(
     """
     if max_iterations < 1:
         max_iterations = 1
-    # Reserve full fix budget first, rest goes to smoke
     full_fix_attempts = min(MAX_FULL_FIX_ATTEMPTS, max(max_iterations - 2, 0))
     smoke_fix_attempts = min(
         MAX_SMOKE_FIX_ATTEMPTS, max(max_iterations - 1 - full_fix_attempts, 0)
     )
     full_timeout = max(timeout, FULL_TIMEOUT)
 
-    # Step 1: Plan the experiment
     env_desc = await _get_sandbox_environment_description()
     plan_json_str = await _plan_experiment(
         hypothesis, context, env_desc, role=role, provider=provider
     )
     logger.info("[CodeSandbox] Experiment plan generated (%d chars)", len(plan_json_str))
     
-    # Check feasibility
     try:
         parsed_plan = json.loads(plan_json_str)
         if isinstance(parsed_plan, dict):
@@ -1711,7 +1619,6 @@ async def run_code_evidence(
         logger.warning("[CodeSandbox] Plan was not valid JSON, proceeding anyway.")
         plan_dict = {}
 
-    # Step 2: Generate code from plan
     source = await _generate_code(
         hypothesis, context, role=role, plan=plan_json_str, provider=provider
     )
@@ -1726,7 +1633,6 @@ async def run_code_evidence(
         provider=provider,
     )
 
-    # Smoke format check: verify output has CONCLUSION section
     if smoke_phase.result.success:
         fmt_ok, fmt_feedback = _review_smoke_output(
             smoke_phase.result.stdout, smoke_phase.source_code
@@ -1735,7 +1641,6 @@ async def run_code_evidence(
             logger.info(
                 "[CodeSandbox] Smoke format check failed: %s", fmt_feedback[:100]
             )
-            # Fix and re-run smoke with remaining attempts
             remaining_smoke = max(smoke_fix_attempts - smoke_phase.attempts, 1)
             fixed_source = await _fix_code(
                 smoke_phase.source_code,
@@ -1755,7 +1660,6 @@ async def run_code_evidence(
                 plan=plan_json_str,
                 provider=provider,
             )
-            # Re-check format after fix
             if smoke_phase.result.success:
                 fmt_ok2, fmt_feedback2 = _review_smoke_output(
                     smoke_phase.result.stdout, smoke_phase.source_code
@@ -1790,10 +1694,6 @@ async def run_code_evidence(
         final_phase = full_phase
         total_iterations += full_phase.attempts
 
-    # Note: output images are extracted and saved to sandbox_output/ by
-    # _execute_in_sandbox, but NOT analyzed by default. Call
-    # analyze_output_images() on-demand if visual interpretation is needed
-    # (e.g., during Librarian review of ambiguous results).
 
     rendered = _render_code_evidence(
         hypothesis=hypothesis,
@@ -1816,7 +1716,6 @@ async def run_code_evidence(
         stdout=final_phase.result.stdout,
     )
 
-    # Persist to DB
     try:
         eid = api.insert_code_evidence(
             origin_topic_id=topic_id,
@@ -1862,9 +1761,6 @@ async def run_code_evidence(
     )
 
 
-# ---------------------------------------------------------------------------
-# Tier 2b: Grid — multi-seed/size sweep (optional, agent-triggered)
-# ---------------------------------------------------------------------------
 
 
 def _try_parse_grid_stdout(stdout: str) -> tuple[bool, str]:
@@ -1876,19 +1772,16 @@ def _try_parse_grid_stdout(stdout: str) -> tuple[bool, str]:
     if not stdout or len(stdout.strip()) < 50:
         return False, "No stdout to parse"
 
-    # Check if there's a CONCLUSION section (even partial runs may print one)
     conclusion = _extract_conclusion(stdout)
     if conclusion:
         return True, conclusion
 
-    # Check for partial results — count how many data points are present
     data_lines = re.findall(
         r"(?:seed|n_train|N|n_samples|dataset|config|fold|trial)\s*[=:]\s*\S+.*?"
         r"(?:F1|accuracy|score|AUC|RMSE|loss|precision|recall|MSE|R2|MAE|time)\s*[=:]\s*[\d.]+",
         stdout,
         re.IGNORECASE,
     )
-    # Also count lines with 2+ floating point numbers (table-format results)
     numeric_lines = re.findall(r"^.*\d+\.\d+.*\d+\.\d+.*$", stdout, re.MULTILINE)
     total_data_points = max(len(data_lines), len(numeric_lines))
     if total_data_points >= 3:
@@ -1966,7 +1859,6 @@ async def run_code_evidence_grid(
     Flow: generate grid code → grid smoke (120s) → grid full (1200s).
     On failure: try parsing stdout first, then 1 real fix attempt.
     """
-    # Load the working Full evidence
     original = api.get_code_evidence_by_id(full_evidence_id)
     if not original or not original.get("success"):
         err_msg = f"Full evidence E{full_evidence_id} not found or not PASSED"
@@ -2000,12 +1892,10 @@ async def run_code_evidence_grid(
     full_source = original.get("source_code", "")
     grid_hypothesis = f"Grid sweep of E{full_evidence_id}: {hypothesis}"
 
-    # Step 1: Generate grid code from working Full code
     source = await _generate_grid_code(
         full_source, hypothesis, context, role=role, provider=provider
     )
 
-    # Step 2: Grid Smoke — verify format with minimal grid (2 seeds, smallest size)
     smoke_phase = await _run_code_phase(
         source,
         grid_hypothesis,
@@ -2015,7 +1905,6 @@ async def run_code_evidence_grid(
         review_logic=False,
         provider=provider,
     )
-    # Grid smoke format check: verify CONCLUSION section
     if smoke_phase.result.success:
         fmt_ok, fmt_feedback = _review_smoke_output(
             smoke_phase.result.stdout, smoke_phase.source_code
@@ -2038,7 +1927,6 @@ async def run_code_evidence_grid(
             )
 
     if not smoke_phase.result.success:
-        # Grid smoke failed — persist and return
         rendered = _render_code_evidence(
             hypothesis=grid_hypothesis,
             success=False,
@@ -2091,13 +1979,12 @@ async def run_code_evidence_grid(
             code_evidence_id=eid,
         )
 
-    # Step 3: Grid Full — run the actual sweep (1200s)
     grid_phase = await _run_code_phase(
         smoke_phase.source_code,
         grid_hypothesis,
         phase="grid",
         timeout=GRID_TIMEOUT,
-        max_fix_attempts=0,  # No fix attempts on first run
+        max_fix_attempts=0,
         review_logic=True,
         provider=provider,
     )
@@ -2106,7 +1993,6 @@ async def run_code_evidence_grid(
     final_source = grid_phase.source_code
     final_result = grid_phase.result
 
-    # Step 4: If grid failed, try parsing stdout before giving up
     # Do NOT override logic review rejections — those are intentional quality gates
     is_logic_review_failure = (
         "logic review failed" in (final_result.stderr or "").lower()
@@ -2118,18 +2004,16 @@ async def run_code_evidence_grid(
                 "[GridSandbox] Grid failed but stdout has usable results: %s",
                 parsed_conclusion[:100],
             )
-            # Mark as success with parsed results
             final_result = ExperimentResult(
                 stdout=final_result.stdout,
                 stderr=f"Grid execution failed but results parsed from stdout: {parsed_conclusion}",
-                exit_code=0,  # Mark as clean since we extracted usable results
+                exit_code=0,
                 results_json=final_result.results_json,
                 output_images=final_result.output_images,
                 execution_time_s=final_result.execution_time_s,
                 success=True,
             )
         else:
-            # Fix code first (using the error from the failed run), then run once
             logger.info("[GridSandbox] Grid failed, fixing code then re-running")
             fixed_source = await _fix_code(
                 final_source,
@@ -2143,7 +2027,7 @@ async def run_code_evidence_grid(
                 grid_hypothesis,
                 phase="grid",
                 timeout=GRID_TIMEOUT,
-                max_fix_attempts=0,  # Already fixed — just run once
+                max_fix_attempts=0,
                 review_logic=True,
                 provider=provider,
             )
@@ -2151,7 +2035,6 @@ async def run_code_evidence_grid(
             final_source = fix_phase.source_code
             final_result = fix_phase.result
 
-    # Persist — always save stdout even on failure
     rendered = _render_code_evidence(
         hypothesis=grid_hypothesis,
         success=final_result.success,
@@ -2206,9 +2089,6 @@ async def run_code_evidence_grid(
     )
 
 
-# ---------------------------------------------------------------------------
-# Tier 3: Code Review — critic pulls existing code, modifies, re-runs
-# ---------------------------------------------------------------------------
 
 
 async def _generate_review_code(
@@ -2281,7 +2161,6 @@ async def run_code_review(
             rendered_results=rendered,
         )
 
-    # Cross-topic safety: ensure evidence belongs to this topic
     if original.get("origin_topic_id") != topic_id:
         rendered = f"Code Review FAILED: E{evidence_id} belongs to a different topic"
         logger.warning(
@@ -2302,7 +2181,6 @@ async def run_code_review(
             rendered_results=rendered,
         )
 
-    # Gate: refuse review if already reviewed MAX_REVIEW_COUNT times without issues
     review_count = original.get("review_count", 0) or 0
     if review_count >= MAX_REVIEW_COUNT:
         rendered = f"Code Review skipped: E{evidence_id} already reviewed {review_count} times without issues"
@@ -2432,19 +2310,16 @@ async def run_code_review(
         logger.error("[CodeSandbox] Failed to persist code review evidence: %s", exc)
         eid = 0
 
-    # Update parent's review_count based on review outcome
     try:
         original_success = bool(original.get("success"))
         review_success = last_result.success
         if review_success and review_success != original_success:
-            # Review found a real problem: the corrected code contradicts original
             api.reset_code_evidence_review_count(evidence_id)
             logger.info(
                 "[CodeReview] E%d review_count RESET — review contradicts original",
                 evidence_id,
             )
         else:
-            # Review confirms original (or review itself failed — don't punish the original)
             api.increment_code_evidence_review_count(evidence_id)
             logger.info("[CodeReview] E%d review_count incremented", evidence_id)
     except Exception as exc:

@@ -58,31 +58,23 @@ def _strip_agent_format_instructions(prompt: str) -> str:
     simpler {"query":"..."} contract. Follows the pattern from
     agents.py:governance_vote.
     """
-    # 【MANDATORY REASONING DRAFTING】 blocks to end-of-string (deliberators)
     prompt = re.sub(r"【MANDATORY REASONING DRAFTING】.*", "", prompt, flags=re.DOTALL)
-    # Skynet: "Depending on the TASK..." block to end-of-string
     prompt = re.sub(r"Depending on the TASK[^\n]*\n.*", "", prompt, flags=re.DOTALL)
-    # "Your JSON output must follow this exact schema:" + following JSON block
     prompt = re.sub(
         r"Your JSON output must follow this exact schema:.*",
         "",
         prompt,
         flags=re.DOTALL,
     )
-    # "Format: {...}" lines (writer, cat, dog)
     prompt = re.sub(r"^Format: \{.*\}$", "", prompt, flags=re.MULTILINE)
-    # "Format if <word>: {...}" lines (tron)
     prompt = re.sub(r"^Format if \w+: \{.*\}$", "", prompt, flags=re.MULTILINE)
-    # "...use this Format: {...}" lines (spectator)
     prompt = re.sub(r"^.*use this Format: \{.*\}$", "", prompt, flags=re.MULTILINE)
-    # "If you are voting in a governance round..." (spectator cleanup)
     prompt = re.sub(
         r"^If you are voting in a governance round[^\n]*$",
         "",
         prompt,
         flags=re.MULTILINE,
     )
-    # Collapse excessive blank lines
     prompt = re.sub(r"\n{3,}", "\n\n", prompt)
     return prompt.strip()
 
@@ -96,7 +88,6 @@ def _normalize_query_planner_contract(raw_text: str) -> dict:
     query = parsed.get("query")
     if isinstance(query, str) and query.strip():
         return {"parsed_ok": True, "query": query.strip()}
-    # Fallback: agent format leaked through — extract usable text from known keys
     for fallback_key in ("content", "reason", "target"):
         fallback = parsed.get(fallback_key)
         if isinstance(fallback, str) and fallback.strip():
@@ -127,8 +118,6 @@ async def _select_relevant_records(
     selected = []
     for idx, score in ranked_indices:
         if score >= RERANK_THRESHOLD:
-            # DE-12: Weight rerank score by confidence_score if available
-            # Blend: keep at least 50% of rerank score, scale the rest by confidence
             conf = records[idx].get("confidence_score")
             if conf is not None and conf >= 0:
                 adjusted_score = score * (0.5 + 0.5 * (conf / 10.0))
@@ -433,10 +422,8 @@ def _render_code_evidence_section(
     lines = ["## Code Execution Evidence"]
     for r in capped:
         status = "PASSED" if r.get("success") else "FAILED"
-        # Prefer summary (structured) over hypothesis (may contain code)
         label = r.get("summary") or ""
         if not label or "import " in label:
-            # Fallback: take first line of hypothesis
             hyp = r.get("hypothesis", "")
             label = hyp.split("\n")[0] if hyp else ""
         lines.append(f"- [E{r['id']}] ({status}) {label}")
@@ -778,10 +765,10 @@ async def _check_rag_sufficiency(
         tokens = _YES_NO_RE.findall(answer)
         if tokens:
             return tokens[-1] == "YES"
-        return True  # ambiguous = assume sufficient
+        return True
     except Exception as exc:
         logger.warning("[RAG] Sufficiency check failed: %s, assuming sufficient", exc)
-        return True  # safe default
+        return True
 
 
 async def assemble_rag_context(
@@ -835,7 +822,6 @@ async def assemble_rag_context(
         "messages": tuple(records.get("messages", ())),
     }
 
-    # Fetch ledger data and code evidence
     ledger_entries = api.get_ledger_entries_with_names(topic_id)
     contested = api.get_contested_ledger_pairs(topic_id)
     ledger_block = _render_ledger_section(ledger_entries)
@@ -867,7 +853,6 @@ async def assemble_rag_context(
             retrieval_notices=retrieval_notices,
         )
 
-        # If web backup is allowed, check if local knowledge is sufficient
         if allow_web_backup:
             sufficient = await _check_rag_sufficiency(
                 query_text, rag_text, current_speaker, provider=planner_provider

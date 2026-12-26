@@ -172,7 +172,6 @@ async def apply_librarian_review(
     stored_text = None
     is_new_fact = False
 
-    # Compute external-source flag once, used by multiple fact gates below
     candidate_source_refs = candidate.get("source_refs_json") or ""
     has_external_source = bool(
         re.search(r"D\d+", candidate_source_refs)
@@ -181,7 +180,6 @@ async def apply_librarian_review(
     )
 
     if decision in {"accept", "correct", "soften"}:
-        # --- Fact Gate: reject candidates without Layer 0 provenance ---
         candidate_type = candidate.get("candidate_type", "sourced_claim")
         if candidate_type == "number" and not has_external_source:
             logger.info(
@@ -197,10 +195,8 @@ async def apply_librarian_review(
             review["verification_status"] = verification_status
             review["review_note"] = review_note
             stored_text = None
-            # Fall through to update_fact_candidate_review below
 
     if decision in {"accept", "correct", "soften"}:
-        # --- FA-1: Hard boundary — agent-sourced without external evidence ---
         inferred_source_kind = candidate.get("source_kind") or (
             "web"
             if candidate.get("fact_stage") in ("web_extracted", "inline", "bootstrap")
@@ -233,7 +229,6 @@ async def apply_librarian_review(
                 candidate_id,
             )
         else:
-            # Phase B.1: Semantic dedup before insert
             emb = await aget_embedding(stored_text)
             if emb is not None:
                 dedup_action, matched_id = await check_fact_duplicate(
@@ -250,7 +245,6 @@ async def apply_librarian_review(
                         candidate_id,
                     )
                 elif dedup_action == "UPDATE" and matched_id is not None:
-                    # Phase C: temporal supersession — insert new, supersede old
                     insert_kwargs = _build_fact_insert_kwargs(
                         candidate,
                         verification_status,
@@ -285,7 +279,6 @@ async def apply_librarian_review(
                         candidate_id,
                     )
                 elif dedup_action == "CONTRADICTION" and matched_id is not None:
-                    # Phase C: same-period conflict — insert new, create conflict edge
                     insert_kwargs = _build_fact_insert_kwargs(
                         candidate,
                         verification_status,
@@ -330,8 +323,6 @@ async def apply_librarian_review(
                     evidence_note,
                     confidence_score,
                 )
-                # Insert without embedding; post-hoc summary generation in server.py
-                # will compute the summary-based embedding and update it.
                 accepted_fact_id = api.insert_fact(
                     topic_id,
                     stored_text,
@@ -340,7 +331,6 @@ async def apply_librarian_review(
                 )
                 is_new_fact = True
 
-        # Phase C: create derived_from edges from source_refs for newly inserted facts
         if is_new_fact and accepted_fact_id and source_refs:
             for ref in source_refs:
                 m = re.match(r"W(\d+)", str(ref))
@@ -379,7 +369,6 @@ async def apply_librarian_review(
                             created_by="librarian",
                         )
 
-    # Propagate structured columns from candidate to Fact (only for newly inserted facts)
     if accepted_fact_id and is_new_fact and candidate.get("subject"):
         try:
             api.update_fact_structured_columns(
@@ -476,7 +465,6 @@ def parse_claim_review(
     if not supported_fact_ids:
         supported_fact_ids = list(fallback_support_ids)
 
-    # Extract librarian-refined G.4 fields (optional — omitted fields = no change)
     g4_fields = {}
     for key in (
         "claim_type",
@@ -561,7 +549,6 @@ def _insert_new_claim(
         submitted_by=candidate.get("submitted_by"),
     )
 
-    # Phase C: create supports edges (fact→claim)
     if claim_id and supported_fact_ids:
         group_id = f"g_{claim_id}"
         for fid in supported_fact_ids:
@@ -593,7 +580,6 @@ async def apply_claim_review(
     supported_fact_ids = review.get("supported_fact_ids") or []
     supported_fact_ids = _filter_valid_supported_fact_ids(topic_id, supported_fact_ids)
 
-    # Apply librarian G.4 refinements to candidate (override only non-empty fields)
     g4_overrides = review.get("g4_fields") or {}
     if g4_overrides:
         for key, val in g4_overrides.items():
@@ -610,7 +596,6 @@ async def apply_claim_review(
         stored_text = _normalize_fact_text(reviewed_text or candidate["candidate_text"])
         canonical_ids_json = _canonical_fact_ids_json(supported_fact_ids)
 
-        # --- Level 0 (Phase B.1): Semantic dedup via lexical + LLM ---
         sem_action, sem_matched_id = await check_claim_duplicate(
             topic_id, stored_text, supported_fact_ids
         )
@@ -634,7 +619,6 @@ async def apply_claim_review(
             decision = "reject"
             review_note = (review_note or "") + " [Fact restatement: no new argument]"
         elif sem_action == "CONTRADICTION" and sem_matched_id is not None:
-            # Phase C: insert new claim, create conflicts_with edge
             accepted_claim_id = _insert_new_claim(
                 topic_id,
                 candidate,
@@ -662,7 +646,6 @@ async def apply_claim_review(
                     sem_matched_id,
                 )
 
-        # --- Level 1: Exact text match + same facts → reuse ---
         if accepted_claim_id is None:
             existing_exact = api.get_claim_by_content(topic_id, stored_text)
             if (
@@ -672,13 +655,11 @@ async def apply_claim_review(
                 accepted_claim_id = existing_exact["id"]
                 logger.info("[claim-dedup] L1 exact: reuse claim %s", accepted_claim_id)
             else:
-                # --- Level 2: Same support facts → 1vN tournament ---
                 overlapping = api.get_claims_by_support_fact_set(
                     topic_id, canonical_ids_json
                 )
                 if overlapping:
                     if len(overlapping) >= MAX_CLAIMS_PER_FACT_SET:
-                        # Hard cap — reuse champion
                         accepted_claim_id = overlapping[0]["id"]
                         logger.info(
                             "[claim-dedup] Cap reached (%d), reuse %s",
@@ -686,7 +667,6 @@ async def apply_claim_review(
                             accepted_claim_id,
                         )
                     else:
-                        # 1vN tournament
                         existing_for_judge = [
                             {"id": c["id"], "content": c["content"]}
                             for c in overlapping
@@ -731,7 +711,6 @@ async def apply_claim_review(
                                 accepted_claim_id,
                             )
                 else:
-                    # No overlap — insert normally
                     accepted_claim_id = _insert_new_claim(
                         topic_id,
                         candidate,

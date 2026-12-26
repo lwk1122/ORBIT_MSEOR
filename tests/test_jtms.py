@@ -11,9 +11,6 @@ from orbit_or import db
 from orbit_or.jtms import jtms_sweep
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture(autouse=True)
@@ -89,7 +86,6 @@ def _make_ledger(
     contested_since_round=None,
     source_ref="[W1]",
 ) -> int:
-    # Ensure entity and attribute exist (use unique names per id)
     conn.execute(
         "INSERT OR IGNORE INTO LedgerEntity (id, topic_id, canonical_name) VALUES (?, ?, ?)",
         (entity_id, topic_id, f"Entity_{entity_id}"),
@@ -144,9 +140,6 @@ def _make_edge(
     return cursor.lastrowid
 
 
-# ---------------------------------------------------------------------------
-# Test 1: KnowledgeEdge CRUD
-# ---------------------------------------------------------------------------
 
 
 def test_knowledge_edge_insert_and_query():
@@ -181,9 +174,6 @@ def test_knowledge_edge_insert_and_query():
     assert len(edges_all) == 1
 
 
-# ---------------------------------------------------------------------------
-# Test 2: Unique constraint
-# ---------------------------------------------------------------------------
 
 
 def test_knowledge_edge_unique_constraint():
@@ -194,18 +184,13 @@ def test_knowledge_edge_unique_constraint():
     eid1 = db.insert_knowledge_edge(tid, 1, "fact", 2, "claim", "supports", "g1")
     assert eid1 is not None
 
-    # Same edge -> None (duplicate)
     eid2 = db.insert_knowledge_edge(tid, 1, "fact", 2, "claim", "supports", "g1")
     assert eid2 is None
 
-    # Different justification_group -> OK
     eid3 = db.insert_knowledge_edge(tid, 1, "fact", 2, "claim", "supports", "g2")
     assert eid3 is not None
 
 
-# ---------------------------------------------------------------------------
-# Test 3: Backfill from support_fact_ids_json
-# ---------------------------------------------------------------------------
 
 
 def test_backfill_from_support_fact_ids_json():
@@ -216,7 +201,6 @@ def test_backfill_from_support_fact_ids_json():
         f2 = _make_fact(conn, tid, "fact2")
         _make_claim(conn, tid, "claim1", support_fact_ids_json=json.dumps([f1, f2]))
 
-    # Backfill runs during init_db() — re-run manually
     with db.get_db() as conn:
         db._backfill_knowledge_edges(conn)
 
@@ -226,9 +210,6 @@ def test_backfill_from_support_fact_ids_json():
     assert f2 in source_ids
 
 
-# ---------------------------------------------------------------------------
-# Test 4: Backfill from source_refs_json
-# ---------------------------------------------------------------------------
 
 
 def test_backfill_from_source_refs_json():
@@ -251,9 +232,6 @@ def test_backfill_from_source_refs_json():
     assert edges[0]["source_id"] == w1
 
 
-# ---------------------------------------------------------------------------
-# Test 5: Fact contradiction creates edge (unit test for dedup integration)
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -305,13 +283,9 @@ async def test_fact_contradiction_creates_edge():
         result = await apply_librarian_review(tid, candidate, review)
 
     assert result["accepted_fact_id"] == old_fact + 1
-    # Should have created conflicts_with + derived_from edges
     assert any("conflicts_with" in str(c) for c in mock_edge.call_args_list)
 
 
-# ---------------------------------------------------------------------------
-# Test 6: Fact update creates supersedes edge
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -368,9 +342,6 @@ async def test_fact_update_creates_supersedes_edge():
     assert any("supersedes" in str(c) for c in mock_edge.call_args_list)
 
 
-# ---------------------------------------------------------------------------
-# Test 7: JTMS sweep contests unsupported claim
-# ---------------------------------------------------------------------------
 
 
 def test_jtms_sweep_contests_unsupported_claim():
@@ -388,22 +359,18 @@ def test_jtms_sweep_contests_unsupported_claim():
     )
 
 
-# ---------------------------------------------------------------------------
-# Test 8: JTMS sweep recovers claim
-# ---------------------------------------------------------------------------
 
 
 def test_jtms_sweep_recovers_claim():
     """Contested claim gets new valid support -> back to active."""
     with db.get_db() as conn:
         tid = _make_topic(conn)
-        f1 = _make_fact(conn, tid, "active fact", review_status=None)  # active
+        f1 = _make_fact(conn, tid, "active fact", review_status=None)
         c1 = _make_claim(
             conn, tid, "claim1", status="contested", contested_since_round=4
         )
         _make_edge(conn, tid, f1, "fact", c1, "claim", "supports", "g_new")
 
-    # contested_since_round=4, current_round=5 -> only 1 round, not stale yet
     changes = jtms_sweep(tid, current_round=5)
     assert any(
         ch["type"] == "claim" and ch["id"] == c1 and ch["new_status"] == "active"
@@ -449,9 +416,6 @@ def test_jtms_sweep_recovers_claim_with_successful_code_evidence():
     )
 
 
-# ---------------------------------------------------------------------------
-# Test 9: JTMS sweep retires stale contested
-# ---------------------------------------------------------------------------
 
 
 def test_jtms_sweep_retires_stale_contested():
@@ -459,7 +423,6 @@ def test_jtms_sweep_retires_stale_contested():
     with db.get_db() as conn:
         tid = _make_topic(conn)
         f1 = _make_fact(conn, tid, "contested fact", review_status="contested")
-        # contested_since_round=2, current_round=5, diff=3 >= CONTESTED_ROUNDS_TO_RETIRE
         conn.execute("UPDATE Fact SET contested_since_round = 2 WHERE id = ?", (f1,))
 
     changes = jtms_sweep(tid, current_round=5)
@@ -469,9 +432,6 @@ def test_jtms_sweep_retires_stale_contested():
     )
 
 
-# ---------------------------------------------------------------------------
-# Test 10: JTMS justification groups (OR-of-AND)
-# ---------------------------------------------------------------------------
 
 
 def test_jtms_sweep_justification_groups():
@@ -481,13 +441,10 @@ def test_jtms_sweep_justification_groups():
         f_retired = _make_fact(conn, tid, "retired fact", review_status="retired")
         f_active = _make_fact(conn, tid, "active fact", review_status=None)
         c1 = _make_claim(conn, tid, "claim with 2 groups", status="active")
-        # Group 1: retired fact (fails)
         _make_edge(conn, tid, f_retired, "fact", c1, "claim", "supports", "g1")
-        # Group 2: active fact (holds)
         _make_edge(conn, tid, f_active, "fact", c1, "claim", "supports", "g2")
 
     changes = jtms_sweep(tid, current_round=5)
-    # Claim should NOT be contested because g2 holds
     contested_claims = [
         ch
         for ch in changes
@@ -496,9 +453,6 @@ def test_jtms_sweep_justification_groups():
     assert len(contested_claims) == 0
 
 
-# ---------------------------------------------------------------------------
-# Test 11: Anti-resurrection (via dedup returning DUPLICATE for retired fact)
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -526,14 +480,10 @@ async def test_anti_resurrection_rejects_without_new_evidence():
             action, matched_id = await check_fact_duplicate(
                 1, "Old retired fact restated", [0.1] * 768
             )
-    # LLM says duplicate -> DUPLICATE
     assert action == "DUPLICATE"
     assert matched_id == 42
 
 
-# ---------------------------------------------------------------------------
-# Test 12: Anti-resurrection allows with new evidence (UPDATE)
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -565,22 +515,16 @@ async def test_anti_resurrection_allows_with_new_evidence():
     assert matched_id == 42
 
 
-# ---------------------------------------------------------------------------
-# Test 13: Ledger indices creates supports edges
-# ---------------------------------------------------------------------------
 
 
 def test_ledger_indices_creates_supports_edges():
     """Unified extraction with ledger_indices -> L1->L2 edges."""
-    # Test the db-level edge creation that would happen from evidence_parser
     with db.get_db() as conn:
         tid = _make_topic(conn)
         w1 = _make_web_evidence(conn, tid)
         led1 = _make_ledger(conn, tid, source_ref=f"[W{w1}]")
 
-    # Simulate what evidence_parser does:
-    # Create a fact candidate and then a supports edge from ledger to fact
-    fact_cand_id = 999  # simulated
+    fact_cand_id = 999
     edge_id = db.insert_knowledge_edge(
         tid,
         led1,
@@ -598,7 +542,6 @@ def test_ledger_indices_creates_supports_edges():
     assert len(edges) == 1
     assert edges[0]["target_id"] == fact_cand_id
 
-    # Also test derived_from
     edge_id2 = db.insert_knowledge_edge(
         tid,
         w1,
@@ -616,9 +559,6 @@ def test_ledger_indices_creates_supports_edges():
     assert len(derived) >= 1
 
 
-# ---------------------------------------------------------------------------
-# Test: Ledger conflict resolution
-# ---------------------------------------------------------------------------
 
 
 def test_jtms_sweep_ledger_conflicts():
@@ -640,9 +580,6 @@ def test_jtms_sweep_ledger_conflicts():
     )
 
 
-# ---------------------------------------------------------------------------
-# Test: get_active_conflicts and get_claim_justification_groups
-# ---------------------------------------------------------------------------
 
 
 def test_get_active_conflicts():
@@ -672,9 +609,6 @@ def test_get_claim_justification_groups():
     assert len(groups["g2"]) == 1
 
 
-# ---------------------------------------------------------------------------
-# Round 2 tests: Coverage gaps
-# ---------------------------------------------------------------------------
 
 
 def test_jtms_sweep_empty_topic():
@@ -758,7 +692,6 @@ def test_jtms_sweep_stale_ledger_retirement():
             review_status="contested",
             contested_since_round=2,
         )
-        # Active high-score conflict partner keeps this one contested
         led_winner = _make_ledger(
             conn,
             tid,
@@ -779,7 +712,6 @@ def test_jtms_sweep_multiple_conflicts_per_node():
     """Fact A (high score) conflicts with B and C (low score) -> both contested."""
     with db.get_db() as conn:
         tid = _make_topic(conn)
-        # Create web evidence for domain score resolution
         w_high = _make_web_evidence(conn, tid, source_domain="reuters.com")
         w_low1 = _make_web_evidence(
             conn, tid, url="http://reddit.com/1", source_domain="reddit.com"
@@ -790,11 +722,9 @@ def test_jtms_sweep_multiple_conflicts_per_node():
         f_a = _make_fact(conn, tid, "high-cred fact")
         f_b = _make_fact(conn, tid, "low-cred fact 1")
         f_c = _make_fact(conn, tid, "low-cred fact 2")
-        # derived_from edges for score resolution
         _make_edge(conn, tid, w_high, "web_evidence", f_a, "fact", "derived_from")
         _make_edge(conn, tid, w_low1, "web_evidence", f_b, "fact", "derived_from")
         _make_edge(conn, tid, w_low2, "web_evidence", f_c, "fact", "derived_from")
-        # conflict edges
         _make_edge(conn, tid, f_a, "fact", f_b, "fact", "conflicts_with")
         _make_edge(conn, tid, f_a, "fact", f_c, "fact", "conflicts_with")
 
@@ -847,12 +777,10 @@ def test_jtms_sweep_fact_recovery():
     """Contested fact recovers when conflict counterpart is retired."""
     with db.get_db() as conn:
         tid = _make_topic(conn)
-        # Fact A is contested, fact B (its conflict winner) is now retired
         f_a = _make_fact(conn, tid, "contested fact", review_status="contested")
         conn.execute("UPDATE Fact SET contested_since_round = 3 WHERE id = ?", (f_a,))
         f_b = _make_fact(conn, tid, "retired winner", review_status="retired")
         _make_edge(conn, tid, f_a, "fact", f_b, "fact", "conflicts_with")
-        # Give f_a some active support
         w1 = _make_web_evidence(conn, tid)
         _make_edge(conn, tid, w1, "web_evidence", f_a, "fact", "derived_from")
 
@@ -867,7 +795,6 @@ def test_jtms_recovery_respects_score_order():
     """When both sides of a conflict are contested, only the higher-scored one recovers."""
     with db.get_db() as conn:
         tid = _make_topic(conn)
-        # Both facts are contested; high_score should recover, low_score should not
         w_high = _make_web_evidence(conn, tid, source_domain="reuters.com")
         w_low = _make_web_evidence(
             conn, tid, url="http://reddit.com/x", source_domain="reddit.com"
@@ -878,10 +805,8 @@ def test_jtms_recovery_respects_score_order():
         )
         f_low = _make_fact(conn, tid, "low score fact", review_status="contested")
         conn.execute("UPDATE Fact SET contested_since_round = 4 WHERE id = ?", (f_low,))
-        # derived_from edges for score
         _make_edge(conn, tid, w_high, "web_evidence", f_high, "fact", "derived_from")
         _make_edge(conn, tid, w_low, "web_evidence", f_low, "fact", "derived_from")
-        # conflict between them
         _make_edge(conn, tid, f_high, "fact", f_low, "fact", "conflicts_with")
 
     changes = jtms_sweep(tid, current_round=5)
@@ -890,9 +815,7 @@ def test_jtms_recovery_respects_score_order():
         for ch in changes
         if ch["type"] == "fact" and ch["new_status"] == "active"
     }
-    # High score recovers
     assert f_high in recovered
-    # Low score does NOT recover (blocked by recovered high)
     assert f_low not in recovered
 
 

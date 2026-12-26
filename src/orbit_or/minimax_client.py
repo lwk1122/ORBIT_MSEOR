@@ -20,12 +20,10 @@ TIMEOUT = 300.0
 
 logger = logging.getLogger(__name__)
 
-# Reusable httpx client for connection pooling
 _http_client: Optional[httpx.AsyncClient] = None
 _main_semaphore: Optional[asyncio.Semaphore] = None
 _daemon_semaphore: Optional[asyncio.Semaphore] = None
 
-# ContextVar: set to True inside daemon tasks so they use the dedicated daemon semaphore
 is_daemon_channel: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "minimax_daemon_channel", default=False
 )
@@ -354,7 +352,6 @@ async def query_minimax_understand_image(
         "Content-Type": "application/json",
     }
 
-    # If local file, read and base64-encode
     if not image_source.startswith(("http://", "https://")):
         try:
             with open(image_source, "rb") as f:
